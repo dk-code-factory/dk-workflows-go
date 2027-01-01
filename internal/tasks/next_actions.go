@@ -66,6 +66,17 @@ func (p *projection) describe(ctx context.Context, kind string, index int, call 
 	req := p.request
 	loc := fmt.Sprintf("%s/%d", kind, index)
 	row := value.Map{"location": loc, "required": call["required"] != false, "invocation_fingerprint": value.MustDigest(call), "invocation": value.Map{"skill": call["skill"], "required": call["required"] != false}}
+	if agent := value.Obj(call["agent"]); agent != nil {
+		public := value.Map{}
+		for _, name := range []string{"model", "reasoning_effort", "provider", "type", "role"} {
+			if value.Text(agent[name]) {
+				public[name] = agent[name]
+			}
+		}
+		if len(public) > 0 {
+			value.Obj(row["invocation"])["agent"] = public
+		}
+	}
 	definition := value.Obj(value.Obj(req["definitions"])[loc])
 	if definition == nil {
 		for _, raw := range p.entries {
@@ -91,7 +102,17 @@ func (p *projection) describe(ctx context.Context, kind string, index int, call 
 	entry := value.Obj(p.entries[c.Key])
 	status := p.store.Describe(c, entry)
 	row["key"], row["fingerprint"] = c.Key, c.Fingerprint
+	if entry != nil {
+		row["assignment"] = p.store.actionReference(c.Key, "managed")
+	}
+	if status["result"] != nil {
+		row["result"] = status["result"]
+	}
+	if value.Text(status["reason"]) {
+		row["reason"] = status["reason"]
+	}
 	if entry["claim"] != nil {
+		row["claim"] = p.store.actionReference(c.Key, "claim")
 		row["action"] = "reconcile_claim"
 		return row
 	}
@@ -105,6 +126,12 @@ func (p *projection) describe(ctx context.Context, kind string, index int, call 
 			return row
 		}
 		if e != nil || status["reason"] == "checklist_stale" {
+			row["result_reference"] = p.store.actionReference(c.Key, "result")
+			if e == nil {
+				row["checklist"] = p.store.actionReference(c.Key, "checklist")
+			} else {
+				row["reason"] = "result_unavailable"
+			}
 			code := "evidence_damaged"
 			if e != nil {
 				switch value.Obj(diagnostics.Failure(e)["diagnostic"])["code"] {
@@ -122,6 +149,7 @@ func (p *projection) describe(ctx context.Context, kind string, index int, call 
 			return row
 		}
 		if status["analysis_complete"] == true && status["coverage_complete"] != true {
+			row["checklist"] = p.store.actionReference(c.Key, "checklist")
 			row["action"] = "check_completion"
 			if value.Obj(status["checklist"])["outcome"] == "failed" {
 				row["action"], row["diagnostic"] = "exhausted_allowance", diagnostics.Condition("allowance_exhausted", c.Key)
@@ -392,7 +420,7 @@ func (s *Store) NextActions(ctx context.Context, req value.Map, recoveries []any
 	items := append([]any{}, recoveries...)
 	for _, key := range slices.Sorted(maps.Keys(p.entries)) {
 		if value.Obj(p.entries[key])["claim"] != nil {
-			items = append(items, value.Map{"action": "reconcile_claim", "key": key, "diagnostic": diagnostics.Condition("active_claim", key)})
+			items = append(items, value.Map{"action": "reconcile_claim", "key": key, "claim": s.actionReference(key, "claim"), "diagnostic": diagnostics.Condition("active_claim", key)})
 		}
 	}
 	if err := p.plan(ctx, policy.loader); err != nil {
@@ -400,10 +428,18 @@ func (s *Store) NextActions(ctx context.Context, req value.Map, recoveries []any
 	}
 	item := value.Merge(req, value.Map{"kind": "skill"})
 	if governingOwner(item) != "" {
-		paths, err := s.governingPaths(ctx, item)
-		p.gate = value.Map{"release_reviewers": err == nil}
-		for _, label := range slices.Sorted(maps.Keys(paths)) {
-			items = append(items, value.Map{"action": "consume_result", "design_context": true, "label": label, "result": paths[label]})
+		gate, err := s.inspectAlternatives(ctx, policy, item)
+		if err != nil {
+			p.gate = value.Map{"outcome": "recovery_required", "release_reviewers": false, "diagnostic": diagnostics.Failure(err, s.Manifest())["diagnostic"]}
+		} else {
+			p.gate = compactGate(gate)
+			refs := value.Obj(gate["references"])
+			for _, label := range slices.Sorted(maps.Keys(refs)) {
+				items = append(items, value.Map{"action": "consume_result", "design_context": true, "label": label, "key": refs[label]})
+			}
+			for _, path := range value.List(gate["governing_evidence"]) {
+				items = append(items, value.Map{"action": "consume_result", "design_context": true, "result": path})
+			}
 		}
 	}
 	complete := !p.pending && (p.gate == nil || p.gate["release_reviewers"] == true)
@@ -435,4 +471,48 @@ func (s *Store) NextActions(ctx context.Context, req value.Map, recoveries []any
 		next = end
 	}
 	return value.Map{"contract": 1, "subject": s.Subject, "run": run, "manifest": s.Manifest(), "readiness_established": false, "selected_complete": complete, "alternatives": p.gate, "review_budget": budget, "items": items[begin:end], "total": len(items), "next_after": next}, ctx.Err()
+}
+
+func (s *Store) actionReference(key, field string) value.Map {
+	return value.Map{"manifest": s.Manifest(), "pointer": taskPointer([]string{"entries", key, field})}
+}
+
+func (s *Store) inspectAlternatives(ctx context.Context, policy taskPolicy, item value.Map) (value.Map, error) {
+	owner := governingOwner(item)
+	options := value.Obj(item["options"])
+	if workflow := value.Obj(item["workflow"]); workflow != nil {
+		options = value.Obj(workflow["options"])
+	}
+	settings, err := policy.loader.Effective(owner, value.String(s.Subject["repository"]), value.String(item["upstream"]), options)
+	if err != nil {
+		return nil, err
+	}
+	rules := value.Obj(settings.Options["alternatives"])
+	if rules["enabled"] == false {
+		return value.Map{"outcome": "disabled", "release_reviewers": true}, nil
+	}
+	controller, ok := ctx.Value(assessedControllerKey{}).(AssessedController)
+	if !ok {
+		return nil, errors.New("PR task inspection requires an alternatives controller")
+	}
+	return controller.Governing(ctx, s, owner, rules)
+}
+
+func compactGate(plan value.Map) value.Map {
+	result := value.Map{}
+	for _, key := range []string{"outcome", "release_reviewers", "stage", "design_context", "current_alignment_required"} {
+		if v, ok := plan[key]; ok {
+			result[key] = v
+		}
+	}
+	if next := value.Obj(plan["next_task"]); next != nil {
+		identity := value.Map{}
+		for _, key := range []string{"key", "kind", "skill", "stage", "decision"} {
+			if value.Text(next[key]) {
+				identity[key] = next[key]
+			}
+		}
+		result["next_task"] = identity
+	}
+	return result
 }

@@ -36,6 +36,10 @@ func TestRetainedAlternativeCompletion(t *testing.T) {
 	t.Parallel()
 	managedStages(t, false, "", "historical")
 }
+func TestNextActionsDesignContext(t *testing.T) {
+	t.Parallel()
+	managedStages(t, false, "", "next-actions")
+}
 func TestReviewImpactAdmission(t *testing.T) {
 	t.Parallel()
 	managedStages(t, false, reviewOwner, "impact")
@@ -495,6 +499,37 @@ func managedStages(t *testing.T, manual bool, legacyOwner, scenario string) {
 	for i, raw := range value.List(comparison["solutions"]) {
 		solution := value.Obj(raw)
 		solution["ratings"], solution["rating_evidence"] = value.Map{"quality": 90 - 30*i}, value.Map{"quality": "diff"}
+	}
+	if scenario == "next-actions" {
+		input := value.Map{"run": "review", "cycle": "first", "skill": reviewOwner, "options": value.Map{"tasks": []any{}, "finalizers": []any{}}}
+		before, err := os.ReadFile(s.Manifest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := s.NextActions(ctx, input, nil, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate := value.Obj(view["alternatives"])
+		task := value.Obj(gate["next_task"])
+		if gate["outcome"] != "review_required" || gate["stage"] != "comparison" || task["decision"] != "api" || task["definition"] != nil || gate["release_reviewers"] != false || view["selected_complete"] != false || view["readiness_established"] != false || view["next_after"] != 1 || view["total"] != 2 {
+			t.Fatal(view)
+		}
+		for i, label := range []string{"assessment", "inventory"} {
+			page, err := s.NextActions(ctx, input, nil, i, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := value.Obj(value.List(page["items"])[0])
+			if row["label"] != label || !value.Text(row["key"]) || row["action"] != "consume_result" || row["design_context"] != true {
+				t.Fatal(row)
+			}
+		}
+		after, err := os.ReadFile(s.Manifest())
+		if err != nil || string(before) != string(after) {
+			t.Fatal("inspection changed manifest", err)
+		}
+		return
 	}
 	finish(next("comparison"), comparison)
 	if manual {

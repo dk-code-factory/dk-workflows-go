@@ -915,19 +915,22 @@
         "internal/tasks.TestNextActionsCompletedAndDamaged",
         "internal/tasks.TestNextActionsRetainsLimitsAndValidatesApplicability",
         "internal/tasks.TestSpendingOriginalReceipts",
-        "internal/tasks.TestTaskProgressAndResult"
+        "internal/tasks.TestTaskProgressAndResult",
+        "internal/alternatives.TestNextActionsDesignContext",
+        "internal/tasks.TestNextActionsPrivateGate"
       ],
       "goImplementation": [
         "internal/tasks/next_actions.go",
         "internal/tasks/spending.go",
-        "internal/publication/recovery_report.go"
+        "internal/publication/recovery_report.go",
+        "internal/alternatives/controller.go"
       ],
-      "issue": 264,
+      "issue": 532,
       "kind": "runtime",
       "path": "runtime/next_actions.py",
-      "scope": "Read-only configured occurrences, live dependencies and applicability, budget simulation, progress, receipt-backed costs and recovery. Advisories do not establish readiness.",
+      "scope": "Read-only projection of configured occurrences, selected agent identity, invocation digests, dependencies, applicability, live definitions and retained result references. Budget simulation, active claims, publication recovery and paginated design evidence include the pending stage without exposing assignment prompts. No execution or readiness authority.",
       "source_sha256": "7c0e895474381daf3056c70607e615be4919a4daef8e249a0941800ebf7f859a",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "reference",
         "_publications",
