@@ -377,3 +377,9 @@ time. The fix policy must permit `push_commits`.
 Resume the same workflow to reconcile a lost result. The journal requires
 the original Git response and checks the published branch again. A changed
 tip blocks completion. An observed tip alone cannot prove who pushed it.
+
+A single matching rejection in the original Git output can establish
+`not_applied`. The workflow reports `fresh_preparation_required`. Fix the
+cause and start a fresh reviewed request. Replaying the rejected operation
+keeps its original status even after the branch changes. Conflicting
+statuses, partial output, transport errors and timeouts remain uncertain.

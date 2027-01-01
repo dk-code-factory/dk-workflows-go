@@ -52,7 +52,11 @@ func TestStandaloneBranchPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	write := true
+	offline := false
 	api := decisionAPI(func(_ context.Context, m, path string, _ value.Map) (any, error) {
+		if offline {
+			t.Fatal("network call on historical rejection")
+		}
 		if m != "GET" {
 			t.Fatal(m, path)
 		}
@@ -99,6 +103,16 @@ func TestStandaloneBranchPublication(t *testing.T) {
 		t.Fatal("unexpected push")
 	}
 	create := value.Merge(payload, value.Map{"branch": "new/topic", "create_branch": true})
+	git("--git-dir="+remote, "config", "receive.hideRefs", "refs/heads/new/topic")
+	if err := run("rejected", create); err == nil || !strings.Contains(err.Error(), "fresh_preparation_required") {
+		t.Fatal(err)
+	}
+	git("--git-dir="+remote, "config", "--unset", "receive.hideRefs")
+	offline = true
+	if err := run("rejected", create); err == nil || !strings.Contains(err.Error(), "fresh_preparation_required") {
+		t.Fatal(err)
+	}
+	offline = false
 	for _, test := range []struct {
 		id  string
 		raw value.Map

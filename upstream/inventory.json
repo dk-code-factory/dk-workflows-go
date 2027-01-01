@@ -2990,21 +2990,35 @@
       "acceptanceTests": [
         "internal/workflow.TestStandalonePublicationRetainsLostEdit",
         "internal/workflow.TestStandaloneBranchPublication",
-        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof"
+        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof",
+        "internal/tasks.TestExactRefRejection",
+        "internal/publication.TestReplyRecovery",
+        "internal/publication.TestReviewDisposition",
+        "internal/workflow.TestFeedbackFinalizersRecoverReviewRequest",
+        "internal/publication.TestThreadResolutionRequiresVerifiedReplyAndSeparatePermission",
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
       ],
       "goImplementation": [
         "internal/workflow/general_publication.go",
         "internal/workflow/branch_publication.go",
         "internal/publication/create_draft.go",
         "internal/publication/journal.go",
-        "internal/tasks/git_controller.go"
+        "internal/tasks/git_controller.go",
+        "internal/tasks/push_rejection.go",
+        "internal/publication/github.go",
+        "internal/publication/reply_recovery.go",
+        "internal/publication/review_recovery.go",
+        "internal/workflow/fix_reviews.go",
+        "internal/workflow/merge_bridge.go"
       ],
-      "issue": 630,
+      "issue": 632,
       "kind": "entrypoint",
       "path": "scripts/publish.py",
-      "scope": "Explicit PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions and authorized merge. Standalone creation and advancement of owned branches use original push receipts and exact leases. Broader original rejection evidence remains.",
+      "scope": "Journaled PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions, authorized merge and owned branch publication. Recovery distinguishes exact original Git rejection from uncertain delivery and preserves scoped historical dispositions.",
       "source_sha256": "13c7fcbae7be44ce19451eaf42a43f6c99c36df351e85260c1f91e0521229742",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "run",
         "endpoint",
@@ -3586,7 +3600,14 @@
         "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
         "internal/publication.TestExplicitMergeBlocksUnverifiedPrerequisites",
         "internal/workflow.TestStandaloneBranchPublication",
-        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof"
+        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof",
+        "internal/tasks.TestExactRefRejection",
+        "internal/publication.TestReplyRecovery",
+        "internal/publication.TestReviewDisposition",
+        "internal/workflow.TestFeedbackFinalizersRecoverReviewRequest",
+        "internal/publication.TestThreadResolutionRequiresVerifiedReplyAndSeparatePermission",
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing"
       ],
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "goImplementation": [
@@ -3596,13 +3617,18 @@
         "internal/workflow/branch_publication.go",
         "internal/publication/create_draft.go",
         "internal/publication/journal.go",
-        "internal/tasks/git_controller.go"
+        "internal/tasks/git_controller.go",
+        "internal/tasks/push_rejection.go",
+        "internal/publication/github.go",
+        "internal/publication/reply_recovery.go",
+        "internal/publication/review_recovery.go",
+        "internal/workflow/fix_reviews.go"
       ],
-      "issue": 630,
-      "scope": "Explicit PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions and authorized merge. Standalone creation and advancement of owned branches use original push receipts and exact leases. Broader original rejection evidence remains.",
+      "issue": 632,
+      "scope": "Journaled PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions, authorized merge and owned branch publication. Recovery distinguishes exact original Git rejection from uncertain delivery and preserves scoped historical dispositions.",
       "skill": "dk-workflows:dk-pr-publish",
       "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

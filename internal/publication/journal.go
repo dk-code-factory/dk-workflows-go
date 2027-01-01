@@ -527,6 +527,11 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		}
 	}
 	if e != nil {
+		if value.Obj(m["request"])["kind"] == "push" && nativeResponse != nil {
+			// Settle an exact rejection from the original native result under
+			// this dispatch lock. A missing or mixed status remains pending.
+			return receipt(false)
+		}
 		return fail("publication_uncertain", "send", e)
 	}
 	m["response"] = response
