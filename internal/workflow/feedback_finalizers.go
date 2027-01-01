@@ -161,6 +161,11 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 	if request.development == nil || r.Effects == nil || r.Engine.Lifecycle == nil {
 		return Outcome{ID: request.ID}, errors.New("feedback coordination requires the original associated development authority")
 	}
+	if !answersOnly {
+		if err := r.requireFeedbackValidation(ctx, request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	policy, err := r.feedbackPolicy(request.Invocation.Skill, request.Invocation.Options, request.Invocation.Behavior, request.Invocation.Instructions)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -648,9 +653,6 @@ func (r *Runtime) feedbackPolicy(skill string, options, behavior value.Map, addi
 	prompt, err := r.Engine.Config.Behavior(skill, "", r.Repository, r.Engine.Upstream, behavior, options)
 	if err != nil {
 		return nil, err
-	}
-	if skill == "dk-workflows:dk-pr-feedback-address" && len(value.List(selected.Options["additional_validation_commands"])) > 0 {
-		return nil, errors.New("feedback additional validation commands require registered controller validation selections")
 	}
 	reply, err := r.Engine.Config.Effective("dk-workflows:dk-pr-feedback-reply", r.Repository, r.Engine.Upstream, nil)
 	if err != nil {

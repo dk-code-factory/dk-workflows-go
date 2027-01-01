@@ -270,3 +270,20 @@ Bundle these pairs into one reply. A peer question stays out of the public
 answer and keeps the thread open even if the author has answered every
 request directed to them. Peer-only comments use `no_reply`. Older retained
 assignments keep their original response contract.
+
+### Additional checks on a managed fix
+
+Set `additional_validation_commands` on a feedback-address task in the
+owning fix plan. Each item must match one permitted project recipe's
+complete argument array. For example, a local Go checkout can add
+
+```json
+{"additional_validation_commands":[["go","vet","-mod=readonly","-p=1","./..."]]}
+```
+
+The controller keeps the selected baseline checks, then adds distinct
+operations in configuration order. It runs them through the validation
+broker before feedback assessment and rechecks candidate evidence before
+publication. Service runs use the client profile's isolated recipes.
+A CI-only profile, an ambiguous match, extra flags, a shell wrapper or an
+unregistered program blocks the round. No command string is interpreted.
