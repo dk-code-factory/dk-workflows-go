@@ -361,6 +361,17 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if cacheable && (len(resources) == 0 || spec["governing_inputs_complete"] != true) {
 		return c, errors.New("cache requires captured resources and complete governing inputs")
 	}
+	// Embedded files augment the existing resource set only after checking
+	// the caller's own resource and completeness requirements.
+	for label, digest := range value.Obj(spec["behavior_assets"]) {
+		for {
+			if _, taken := resources[label]; !taken {
+				break
+			}
+			label += "_"
+		}
+		resources[label] = value.Map{"kind": "file", "sha256": digest, "executable": false, "link": nil}
+	}
 	provenance := value.Map{}
 	if source := value.Obj(spec["git"]); source != nil {
 		captured, p, e := captureGit(ctx, source)

@@ -479,3 +479,10 @@ posting a review, approving fork CI, approving the PR or merging it. CI
 observation still follows the configured finalizers. Posting confirmed findings
 requires current discussion and changed-line evidence. The private handoff
 alone cannot authorize dispatch.
+
+New bundled task assignments record the content digests of the behavior
+resolver, skill entry and any shipped role prompt used by the assignment.
+An override replaces the shipped prompt. An append still depends on it.
+These resources participate in the task fingerprint and native evidence
+binding. Existing caller labels are preserved. Reopening a definition
+saved before this feature keeps its original resource set.
