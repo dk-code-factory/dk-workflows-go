@@ -42,6 +42,9 @@ func TestFlakeHistory(t *testing.T) {
 				}
 				rows[base], rows[base+"/jobs?per_page=100"] = metadata, jobs
 				logs[base+"/logs"] = makeFlakeArchive(t, "test", "TestIntermittent", knownFlakeOutput, outcome)
+				if mode == "target" {
+					logs[base+"/logs"] = makeFlakeArchive(t, "test", "TestIntermittent", knownFlakeOutput, outcome, "TestSibling")
+				}
 			}
 			downloads := 0
 			r.API = repairEvidenceAPI{call: func(_ context.Context, method, path string, _ value.Map) (any, error) {
@@ -122,6 +125,15 @@ func TestFlakeHistory(t *testing.T) {
 				t.Fatal("failed reuse", again, downloads)
 			}
 			if mode == "target" {
+				registry, err := storage.Read(value.String(out.Report["registry_file"]))
+				if err != nil || len(value.List(registry["observations"])) != 2 {
+					t.Fatal("unexpected sibling evidence", registry, err)
+				}
+				for _, item := range value.List(registry["observations"]) {
+					if value.Obj(item)["test"] != knownFlakeTest {
+						t.Fatal(item)
+					}
+				}
 				dir := filepath.Dir(value.String(out.Report["evidence_file"]))
 				files, err := filepath.Glob(filepath.Join(dir, "attempts", "*.json"))
 				if err != nil || len(files) != 2 {
@@ -140,9 +152,19 @@ func TestFlakeHistory(t *testing.T) {
 				if err != nil || downloads != 4 || value.Int(changed.Report["cached_attempts"]) != 1 {
 					t.Fatal(changed, err, downloads)
 				}
+				filters["test"] = "fixture::TestSibling"
+				sibling, err := r.flakeEvidence(t.Context(), req)
+				if err != nil || downloads != 4 || value.Int(sibling.Report["cached_attempts"]) != 2 || value.Int(sibling.Report["observation_count"]) != 2 {
+					t.Fatal(sibling, err, downloads)
+				}
+				for _, item := range value.List(sibling.Report["observations"]) {
+					if value.Obj(item)["test"] != filters["test"] {
+						t.Fatal(item)
+					}
+				}
 				filters["test"] = "different"
 				other, err := r.flakeEvidence(t.Context(), req)
-				if err != nil || downloads != 6 || value.Int(other.Report["cached_attempts"]) != 0 || value.Int(other.Report["observation_count"]) != 0 {
+				if err != nil || downloads != 4 || value.Int(other.Report["cached_attempts"]) != 2 || value.Int(other.Report["observation_count"]) != 0 {
 					t.Fatal(other, err, downloads)
 				}
 			}
