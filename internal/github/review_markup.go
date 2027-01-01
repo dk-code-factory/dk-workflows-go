@@ -18,8 +18,12 @@ var (
 	proseTags       = regexp.MustCompile(`(?i)</?(?:details|summary|br|hr|b|i|strong|ins)\b[^>]*>`)
 	quotePrefix     = regexp.MustCompile(`(?m)^[ \t]*>[ \t]?`)
 	emphasis        = regexp.MustCompile(`\*\*([^\s*](?:[^*\n]*?[^\s*])?)\*\*`)
-	longFence       = regexp.MustCompile("`{4,}|~{4,}")
-	protectedCode   = regexp.MustCompile("(?ims)^[ \\t]{0,3}(?:>[ \\t]?)?(?:```[^\n]*\n.*?^[ \\t]{0,3}(?:>[ \\t]?)?```[ \\t]*$|~~~[^\n]*\n.*?^[ \\t]{0,3}(?:>[ \\t]?)?~~~[ \\t]*$)|" + rawCodePattern() + "|``[^`]*``|`[^`]+`|^(?: {4}| *\\t)[^\n]*(?:\n|$)")
+	tickRun         = regexp.MustCompile("`+")
+	fenceLine       = regexp.MustCompile("^[ \\t]{0,3}(?:>[ \\t]?)?(`{3,}|~{3,})")
+	indentLine      = regexp.MustCompile(`^(?: {4}| *\t)`)
+	inlineStart     = regexp.MustCompile("(?i)`+|<(?:pre|code|script|style|textarea|xmp)\\b")
+	rawCode         = regexp.MustCompile("(?is)^(?:" + rawCodePattern() + ")")
+	structureEnd    = regexp.MustCompile(`(?i)^</(?:summary|details|blockquote)\s*>$`)
 )
 
 func rawCodePattern() string {
@@ -30,11 +34,78 @@ func rawCodePattern() string {
 	return strings.Join(patterns, "|")
 }
 
+// Scan in source order. A fence consumes whole lines, while an inline
+// delimiter must be paired with an entire run of the same width. Stop
+// on an unmatched opener so later HTML cannot become report metadata.
+func findingCode(body string) ([][2]int, string, bool) {
+	var spans [][2]int
+	var outside strings.Builder
+	last, next := 0, 0
+	for pos := 0; pos < len(body); {
+		begin, end := pos, 0
+		if pos >= next {
+			_, more, _ := strings.Cut(body[pos:], "\n")
+			next = len(body) - len(more)
+		}
+		line := strings.TrimSuffix(body[pos:next], "\n")
+		if pos == 0 || body[pos-1] == '\n' {
+			if m := fenceLine.FindStringSubmatch(line); m != nil {
+				for cursor := next; cursor < len(body); {
+					closeLine, tail, _ := strings.Cut(body[cursor:], "\n")
+					if closeMatch := fenceLine.FindStringSubmatch(closeLine); closeMatch != nil && closeMatch[1] == m[1] && strings.Trim(closeLine[len(closeMatch[0]):], " \t") == "" {
+						end = cursor + len(closeLine)
+						break
+					}
+					cursor = len(body) - len(tail)
+				}
+				if end == 0 {
+					return nil, "", false
+				}
+			} else if indentLine.MatchString(line) {
+				end = next
+			}
+		}
+		if end == 0 {
+			match := inlineStart.FindStringIndex(line)
+			if match == nil {
+				pos = next
+				continue
+			}
+			begin = pos + match[0]
+			if body[begin] == '<' {
+				if raw := rawCode.FindStringIndex(body[begin:]); raw != nil {
+					end = begin + raw[1]
+				}
+			} else {
+				for cursor := pos + match[1]; cursor < len(body); {
+					run := tickRun.FindStringIndex(body[cursor:])
+					if run == nil {
+						break
+					}
+					cursor += run[1]
+					if run[1]-run[0] == match[1]-match[0] {
+						end = cursor
+						break
+					}
+				}
+			}
+			if end == 0 {
+				return nil, "", false
+			}
+		}
+		outside.WriteString(body[last:begin])
+		spans = append(spans, [2]int{begin, end})
+		last, pos = end, end
+	}
+	outside.WriteString(body[last:])
+	return spans, html.UnescapeString(outside.String()), true
+}
+
 // Keep typed code fragments separate from prose. A literal placeholder in
 // an author's text must never compare equal to protected source code.
 func canonicalFinding(body string) string {
-	outside := html.UnescapeString(protectedCode.ReplaceAllString(body, ""))
-	if longFence.MatchString(body) || uncertainCode.MatchString(outside) || strings.ContainsAny(outside, "'\"\\") {
+	spans, outside, ok := findingCode(body)
+	if !ok || uncertainCode.MatchString(outside) || strings.ContainsAny(outside, "'\"\\") {
 		return value.MustDigest([]string{"verbatim", body})
 	}
 	parts := [][2]string{}
@@ -49,7 +120,7 @@ func canonicalFinding(body string) string {
 		}
 	}
 	start := 0
-	for _, span := range protectedCode.FindAllStringIndex(body, -1) {
+	for _, span := range spans {
 		prose(body[start:span[0]])
 		parts = append(parts, [2]string{"code", body[span[0]:span[1]]})
 		start = span[1]
@@ -67,8 +138,12 @@ type findingTag struct {
 // Mask Markdown and raw code without moving any byte offset used for
 // slicing the original report. Parse tags with a real HTML tokenizer.
 func findingMarkup(body string) ([]findingTag, map[int]bool, bool) {
+	spans, _, ok := findingCode(body)
+	if !ok {
+		return nil, nil, false
+	}
 	masked := []byte(body)
-	for _, span := range protectedCode.FindAllStringIndex(body, -1) {
+	for _, span := range spans {
 		for i := span[0]; i < span[1]; i++ {
 			if masked[i] != '\n' {
 				masked[i] = ' '
@@ -101,6 +176,9 @@ func findingMarkup(body string) ([]findingTag, map[int]bool, bool) {
 			name, _ := parser.TagName()
 			tag := strings.ToLower(string(name))
 			closing := kind == tokenizer.EndTagToken
+			if closing && (tag == "summary" || tag == "details" || tag == "blockquote") && !structureEnd.MatchString(raw) {
+				return nil, nil, false
+			}
 			switch tag {
 			case "blockquote":
 				if kind == tokenizer.SelfClosingTagToken {
@@ -142,7 +220,8 @@ func qodoFindings(body string) (map[string]string, bool) {
 		return found, true
 	}
 	ids := findingIDs(body)
-	if longFence.MatchString(body) || uncertainCode.MatchString(html.UnescapeString(protectedCode.ReplaceAllString(body, ""))) {
+	_, outside, valid := findingCode(body)
+	if !valid || uncertainCode.MatchString(outside) {
 		return ids, false
 	}
 	tags, _, ok := findingMarkup(body)

@@ -611,19 +611,21 @@
         "internal/github.TestReviewPushHistory",
         "internal/github.TestFindingMarkup",
         "internal/github.TestFindingIntroduction",
-        "internal/github.TestReviewAnchors"
+        "internal/github.TestReviewAnchors",
+        "internal/github.TestFindingCodeBoundaries",
+        "internal/github.TestFindingArrivalEvidence"
       ],
       "goImplementation": [
         "internal/github/review_revisions.go",
         "internal/github/review_markup.go",
         "internal/github/review_anchors.go"
       ],
-      "issue": 259,
+      "issue": 484,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
-      "scope": "Stable paginated revisions, force pushes, original review bindings and per-finding introduction with conservative handling of ambiguous markup. Ambiguous markup keeps age unknown.",
+      "scope": "Stable paginated edit and push history, review and original inline bindings, per-ID continuity, typed code spans and independently proven Qodo footer arrival. Unsupported or inconsistent evidence preserves unknown age.",
       "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "timestamp",
         "canonical",
