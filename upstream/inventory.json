@@ -3050,11 +3050,11 @@
         "internal/plugin/decision_history.go",
         "internal/plugin/decision_questions.go"
       ],
-      "issue": 474,
-      "scope": "Scoped PR agreements, native receipt verification, wording review, bounded edits and fix handoffs. Managed question and answer recovery binds an exact source snapshot and original receipt. Cross-run use of clarified excerpts still needs verification.",
+      "issue": 476,
+      "scope": "Live PR discussion and scoped original instructions, prior sourced decisions and clarification recovery, reconciliation before and after comparison, native receipts, bounded language review, decision handoffs and separately approved journaled body edits with live source checks.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

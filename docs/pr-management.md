@@ -298,3 +298,9 @@ for the blocked stage. The reviewer receives only the excerpt and questions.
 The workflow checks the original native receipt and current evidence. A
 changed PR or governing context requires fresh assessment and can prompt
 another question. All prior action limits and permissions still apply.
+
+An independent managed run can also consider the exact clarification excerpt
+cited in a completed reconciliation. It checks the original question receipt,
+the digest of the answer set supplied to the reviewer, the captured assignment
+and the unchanged supporting public citations. It passes only the excerpt,
+its question and references. A model summary cannot establish user direction.
