@@ -447,19 +447,23 @@
         "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         "internal/workflow.TestCIRerunRejectsChangedEvidence",
         "internal/workflow.TestCIActionLimits",
-        "internal/workflow.TestRetryInspection"
+        "internal/workflow.TestRetryInspection",
+        "internal/ci.TestRetryDiagnoses",
+        "internal/publication.TestRetryReservations"
       ],
       "goImplementation": [
         "internal/workflow/ci_repair.go",
         "internal/github/retry_inspection.go",
-        "internal/workflow/retry_inspection.go"
+        "internal/workflow/retry_inspection.go",
+        "internal/ci/retry_diagnosis.go",
+        "internal/publication/retry_reservation.go"
       ],
-      "issue": 432,
+      "issue": 434,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_retry.py",
-      "scope": "Managed infrastructure reruns recheck current evidence and changes. Standalone multi-workflow inspection captures PR changes, failed jobs including hidden jobs, bounded private logs and effective behavior. Standalone diagnosis preparation and publication revalidation remain.",
+      "scope": "Multi-workflow inspection and preparation from the current pinned failure, effective behavior, complete PR change digest and bounded archived evidence. Validate every job and issue idempotent private operations under the original retry ceiling. Keep CI unsatisfied.",
       "source_sha256": "fed6800788e9efc906554bfe5acde3579f29686f09c987b609d801ac8240fef1",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]
@@ -1129,17 +1133,21 @@
         "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         "internal/workflow.TestCIRerunRejectsChangedEvidence",
         "internal/workflow.TestCIActionLimits",
-        "internal/workflow.TestRetryInspection"
+        "internal/workflow.TestRetryInspection",
+        "internal/ci.TestRetryDiagnoses",
+        "internal/publication.TestRetryReservations"
       ],
       "goImplementation": [
         "internal/workflow/ci_repair.go",
         "internal/github/retry_inspection.go",
-        "internal/workflow/retry_inspection.go"
+        "internal/workflow/retry_inspection.go",
+        "internal/ci/retry_diagnosis.go",
+        "internal/publication/retry_reservation.go"
       ],
-      "issue": 432,
+      "issue": 434,
       "kind": "runtime",
       "path": "runtime/shared/ci_retry.py",
-      "scope": "Managed infrastructure reruns recheck current evidence and changes. Standalone multi-workflow inspection captures PR changes, failed jobs including hidden jobs, bounded private logs and effective behavior. Standalone diagnosis preparation and publication revalidation remain.",
+      "scope": "Inspection captures scoped behavior, pinned file and workflow changes, hidden failed jobs and private archives. Preparation requires diagnosis for every failed job, verifies exact log excerpts and reserves one operation per attempt. Standalone dispatch revalidation remains.",
       "source_sha256": "b092e276d7406a89d999064be92795e45c45bd8a6da93be1ac49bcb6e53c4554",
       "status": "partial",
       "symbols": [
