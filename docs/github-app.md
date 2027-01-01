@@ -157,3 +157,18 @@ service checks the base repository's PR head ref. A missing ref stops the
 review. Incoming review admission ignores timestamp-only updates to avoid
 repeating a review in response to its own publication. Maintenance intake
 also considers the issue update time so new feedback can trigger work.
+
+### Review freshness
+
+Incoming reviews also wake on external discussion changes, including
+edited reviews, dismissed approvals and thread resolution. The scheduler
+filters the App's own new reviews and comments. Publication still checks
+the full discussion and original receipts. A verified inline follow-up
+requires `respond_to_feedback`.
+
+Each discovered finding gets a separate restricted assignment before the
+joint verification pass. Disagreement on status or confirmed location
+blocks delivery. Budget for these extra provider attempts. Service approval
+and merge checks reject unresolved threads, including outdated ones, and
+outstanding change requests. Only current-head approvals from numeric
+identities other than the PR author count.

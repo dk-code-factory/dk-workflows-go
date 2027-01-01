@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -40,6 +42,12 @@ func (r *Runtime) mergeReviewSource(ctx context.Context, request Request, approv
 	feedback, err := r.feedback(ctx, request)
 	if err != nil {
 		return "", err
+	}
+	if _, bound := servicepolicy.Bound(ctx); bound {
+		state, err := github.ReviewState(pull, value.Obj(feedback.Report["conversation"]))
+		if err != nil || !state.Clear() {
+			return "", errors.Join(err, errors.New("approval or merge blocked by unresolved feedback"))
+		}
 	}
 	setup, err := r.RefreshSetupContext(ctx, request)
 	if err != nil {

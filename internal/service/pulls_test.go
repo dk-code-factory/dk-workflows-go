@@ -25,6 +25,12 @@ type pullApp struct {
 }
 
 func (a *pullApp) Call(_ context.Context, method, path string, _ value.Map) (any, error) {
+	if path == "graphql" && method == "POST" {
+		return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": a.row["html_url"], "headRefOid": a.head, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+	}
+	if strings.Contains(path, "?per_page=") {
+		return []any{}, nil
+	}
 	if method != "GET" {
 		return nil, errors.New("unexpected write")
 	}
@@ -147,5 +153,33 @@ func TestPolledPullWorkspace(t *testing.T) {
 				t.Fatal("accepted changed actor")
 			}
 		})
+	}
+}
+
+func TestIncomingDiscussionWake(t *testing.T) {
+	t.Parallel()
+	actor := value.Map{"id": 42}
+	other := value.Map{"id": 78}
+	review := value.Map{"user": other, "id": 1, "body": "ok", "state": "APPROVED"}
+	d := value.Map{"reviews": []any{review}}
+	initial := discussionWake(42, d, nil)
+	d["reviews"] = []any{review, value.Map{"user": actor, "id": 2, "state": "COMMENTED"}}
+	d["inline_comments"] = []any{value.Map{"id": 3, "user": actor}}
+	thread := value.Map{"id": "x", "isResolved": false, "isOutdated": false, "comments": []any{value.Map{"databaseId": 3}}}
+	if discussionWake(42, d, []any{thread}) != initial {
+		t.Fatal("requeued own review")
+	}
+	thread["isResolved"] = true
+	if discussionWake(42, d, []any{thread}) == initial {
+		t.Fatal("missed resolution")
+	}
+	review["state"] = "DISMISSED"
+	if discussionWake(42, d, nil) == initial {
+		t.Fatal("missed dismissal")
+	}
+	review["state"] = "APPROVED"
+	review["body"] = "edited"
+	if discussionWake(42, d, nil) == initial {
+		t.Fatal("missed edit")
 	}
 }

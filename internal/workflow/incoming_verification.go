@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -104,6 +105,15 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 		reviewContext["followups"] = inspection
 		child.Invocation.Instructions += followupInstructions + " For every confirmed finding supply a boolean blocking. For new confirmed findings supply publicComment with a concrete user-facing explanation, evidence and correction. Keep internal verification notes, private sources, costs, limitations and coverage out of public text. Supply publicSummary with substantive repository findings when applicable."
 	}
+	var checks value.Map
+	if g, ok := servicepolicy.Bound(ctx); ok && g.Incoming() {
+		checks, err = e.checkCandidates(ctx, child, reviewContext, ancestors)
+		if err != nil {
+			return Outcome{}, nil, err
+		}
+		reviewContext["independent_checks"] = checks
+		child.Invocation.Instructions += " Reconcile the independent checks. Report any disagreements explicitly. Conflicting statuses or locations block publication."
+	}
 	child.Checklist = tasks.CompletionChecklist()
 	child = child.withControllerEvidence("previous", dependencyOutcomes(prior)).withControllerEvidence("review_context", reviewContext)
 	child.Validate = func(report value.Map) error { _, err := incomingDispositions(report, candidates); return err }
@@ -120,6 +130,9 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 	}
 	rejected, err := incomingDispositions(out.Report, candidates)
 	if err != nil {
+		return out, nil, err
+	}
+	if err := e.confirmChecks(ctx, checks, out.Report); err != nil {
 		return out, nil, err
 	}
 	followups, err := e.assessFollowups(ctx, parent, inspection, out.Report)

@@ -72,7 +72,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 	if g.pull.Number > 0 && target != g.PullURL() {
 		return errors.New("publication outside admitted PR")
 	}
-	if g.Incoming() && kind != "post-review" && kind != "ci-approve" {
+	if g.Incoming() && kind != "post-review" && kind != "ci-approve" && kind != "reply-inline" {
 		return errors.New("incoming PR publication denied")
 	}
 	approved := value.Obj(request["approved"])

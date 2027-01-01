@@ -26,7 +26,21 @@ func currentPull(ctx context.Context, api github.API, g servicepolicy.Gate, n in
 	if err != nil {
 		return g, err
 	}
-	return g.ForPull(servicepolicy.Pull{Number: n, Author: p.AuthorID, Actor: actor, Repository: strings.ToLower(p.HeadRepository), Branch: p.HeadRef, Head: p.Head, Base: p.Base, Target: p.BaseTip, BaseBranch: p.BaseRef})
+	gate, err := g.ForPull(servicepolicy.Pull{Number: n, Author: p.AuthorID, Actor: actor, Repository: strings.ToLower(p.HeadRepository), Branch: p.HeadRef, Head: p.Head, Base: p.Base, Target: p.BaseTip, BaseBranch: p.BaseRef})
+	if err != nil || !gate.Incoming() || gate.CheckIntake() != nil {
+		return gate, err
+	}
+	discussion, err := github.Conversation(ctx, api, p)
+	if err != nil {
+		return gate, err
+	}
+	threads, err := github.Threads(ctx, api, p)
+	if err != nil {
+		return gate, err
+	}
+	pin := gate.Pull()
+	pin.Discussion = discussionWake(actor, discussion, threads)
+	return g.ForPull(pin)
 }
 
 func pullAdmission(g servicepolicy.Gate, dir string, updated int64) (submission, *scheduler.Trigger) {
@@ -78,4 +92,36 @@ func (s *Server) intakePull(ctx context.Context, p scheduler.Poll, gate servicep
 	}
 	_, err = s.Queue.Submit(ctx, spec)
 	return err
+}
+
+// The scheduler uses external changes to wake review. Publication still
+// compares the full live discussion, including the App's own contributions.
+func discussionWake(actor int, discussion value.Map, threads []any) string {
+	external := value.Map{}
+	own := map[int]bool{}
+	for _, group := range []string{"comments", "reviews", "inline_comments"} {
+		rows := []any{}
+		for _, raw := range value.List(discussion[group]) {
+			row := value.Obj(raw)
+			if value.Equal(value.Obj(row["user"])["id"], actor) && row["state"] != "DISMISSED" {
+				if group == "inline_comments" {
+					own[value.Int(row["id"])] = true
+				}
+				continue
+			}
+			rows = append(rows, []any{row["id"], row["body"], row["state"], row["updated_at"], row["commit_id"], value.Obj(row["user"])["id"]})
+		}
+		external[group] = rows
+	}
+	states := []any{}
+	for _, raw := range threads {
+		thread := value.Obj(raw)
+		comments := value.List(thread["comments"])
+		if len(comments) == 1 && own[value.Int(value.Obj(comments[0])["databaseId"])] && thread["isResolved"] == false && thread["isOutdated"] == false {
+			continue
+		}
+		states = append(states, []any{thread["id"], thread["isResolved"], thread["isOutdated"]})
+	}
+	external["threads"] = states
+	return value.MustDigest(external)
 }

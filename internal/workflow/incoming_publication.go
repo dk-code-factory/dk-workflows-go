@@ -261,6 +261,10 @@ func (r *Runtime) checkIncomingOriginal(ctx context.Context, ref value.Map, proo
 			return errors.New("disposition differs from original native verification")
 		}
 	}
+	checks := value.Obj(value.Obj(proof.verifier.Inputs["review_context"])["independent_checks"])
+	if err := r.Engine.confirmChecks(ctx, checks, original); err != nil {
+		return err
+	}
 	return ctx.Err()
 }
 
