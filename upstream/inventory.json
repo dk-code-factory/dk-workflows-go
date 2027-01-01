@@ -1550,17 +1550,20 @@
     },
     {
       "acceptanceTests": [
-        "internal/publication.TestReviewRequestJournalReconcilesAttributedTimelineEffects"
+        "internal/publication.TestReviewRequestJournalReconcilesAttributedTimelineEffects",
+        "internal/publication.TestReviewDisposition"
       ],
       "goImplementation": [
-        "internal/publication/review_requests.go"
+        "internal/publication/review_requests.go",
+        "internal/publication/review_recovery.go",
+        "internal/publication/journal.go"
       ],
-      "issue": 262,
+      "issue": 400,
       "kind": "runtime",
       "path": "runtime/shared/review_request_recovery.py",
-      "scope": "Timeline attribution for journaled review requests. Full recovery compatibility remains open.",
+      "scope": "Read-only PR, recipient, timeline and review evidence. Explicit no_resend decisions require a fresh inspected fingerprint and retain uncertain delivery across restarts. Replies remain independent and other publications revalidate the decision.",
       "source_sha256": "5127de2f904a05789858f41e2457db33e62f113936b228d153ee06338b8e7c4c",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "Recovery"
       ]

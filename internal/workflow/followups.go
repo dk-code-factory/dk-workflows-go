@@ -27,7 +27,7 @@ func (r *Runtime) followups(ctx context.Context, action string, input, options v
 	if err != nil {
 		return nil, err
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}

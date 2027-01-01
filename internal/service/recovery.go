@@ -92,7 +92,13 @@ func (p pending) check(ctx context.Context) error {
 			return err
 		}
 		op, err := p.journal.Load(item.path)
-		if err != nil || op["operation_id"] != item.id || op["request_hash"] != item.hash || op["status"] != "verified" && op["status"] != "not_applied" {
+		if err != nil || op["operation_id"] != item.id || op["request_hash"] != item.hash {
+			return errors.New("prior publication identity unavailable or changed")
+		}
+		if op["status"] == "verified" || op["status"] == "not_applied" {
+			continue
+		}
+		if op["status"] != "pending" || p.journal.Blocks(ctx, op, "resume") {
 			return errors.New("prior publication requires reconciliation")
 		}
 	}

@@ -163,3 +163,28 @@ group checks separately. Enqueue alone never establishes a completed merge.
 A missing or replaced entry requires reconciliation. Automatic re-enqueue
 of the same revision is blocked. Ordinary service merges also stop on
 release branches and release-sensitive C++ and C# version changes.
+
+## Uncertain review requests
+
+Use the original operation path reported by the journal. Inspection reads
+GitHub and retains one private snapshot of current recipients, matching
+timeline events and submitted reviews. These records cannot establish which
+request was delivered.
+
+```sh
+dk-workflows publication inspect-review-request --operation "$operation"
+dk-workflows publication dispose-review-request --operation "$operation" --input decision.json
+dk-workflows publication reconcile-review-request --operation "$operation"
+```
+
+For disposition, create a decision file with the returned fingerprint and
+your own reason for accepting the uncertainty.
+
+```json
+{"decision":"no_resend","reason":"The team confirmed that it has assigned a reviewer.","observation":"<fingerprint>"}
+```
+
+The original operation stays pending and delivery stays unknown. A disposition
+never authorizes another request. Replies remain possible. Other publications
+require a current decision at preparation and dispatch. If the PR head,
+recipients or relevant history change, inspect and reassess again.

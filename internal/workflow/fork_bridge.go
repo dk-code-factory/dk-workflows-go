@@ -7,7 +7,6 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
-	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -40,7 +39,7 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 	if err != nil {
 		return nil, err
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +51,7 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 		}
 		var paths []any
 		for _, op := range operations {
-			if op["status"] == "pending" {
+			if journal.Blocks(ctx, op, "ci-approve") {
 				paths = append(paths, op["operation"])
 			}
 		}

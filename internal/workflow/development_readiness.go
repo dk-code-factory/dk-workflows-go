@@ -308,7 +308,7 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 	if r.Workspace == nil || original.LinkedPR != r.PR {
 		return Outcome{}, errors.New("readiness reconciliation requires the associated managed workspace")
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -488,7 +488,7 @@ func (r *Runtime) markDevelopmentReady(ctx context.Context, request, child Reque
 		(state.Latest().ID != correction.event || state.Node != correction.node || state.Viewer != correction.actor) {
 		return blocked, errors.New("local validation correction no longer names the current draft")
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return blocked, err
 	}

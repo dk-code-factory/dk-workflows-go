@@ -241,7 +241,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	if e == nil || e.check == nil || e.evidence == "" {
 		return Outcome{}, errors.New("fork CI approval requires controller-owned complete incoming-review evidence")
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -266,7 +266,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	for _, op := range operations {
 		raw := value.Obj(op["request"])
 		if raw["kind"] != "ci-approve" {
-			if op["status"] == "pending" {
+			if journal.Blocks(ctx, op, "ci-approve") {
 				return Outcome{}, errors.New("pending publication requires reconciliation before fork CI approval")
 			}
 			continue

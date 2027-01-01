@@ -236,7 +236,7 @@ func (r *Runtime) reconcileIntegrationPublications(ctx context.Context, request 
 	if r.PR == "" {
 		return nil
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func (r *Runtime) publishIntegratedRevision(ctx context.Context, boundary string
 	if err != nil || plan.Commit != head {
 		return pin, errors.Join(err, errors.New("unpublished revision differs from original integration"))
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return pin, err
 	}

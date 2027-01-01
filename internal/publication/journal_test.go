@@ -57,7 +57,7 @@ func TestUncertainPublicationNeverResends(t *testing.T) {
 	if _, e = j.Execute(context.Background(), path, p, false); e == nil {
 		t.Fatal("lost uncertain result")
 	}
-	reopened := Journal{j.Root}
+	reopened := Journal{Root: j.Root}
 	if _, e = reopened.Execute(context.Background(), path, p, false); e == nil {
 		t.Fatal("absence manufactured success")
 	}
