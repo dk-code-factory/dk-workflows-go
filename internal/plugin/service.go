@@ -14,7 +14,7 @@ import (
 // to local execution if the service is stopped or refuses a request.
 func ServeService(ctx context.Context, input io.Reader, out io.Writer, invoke func(context.Context, string, value.Map) (value.Map, error)) error {
 	var catalog []tool
-	for _, action := range []string{"status", "health", "report", "capabilities", "discover", "queue", "maintenance", "emergency", "reset-stop", "pause", "resume", "drain", "onboard", "submit"} {
+	for _, action := range []string{"status", "health", "report", "capabilities", "discover", "queue", "maintenance", "emergency", "reset-stop", "pause", "resume", "drain", "onboard", "submit", "coordinate"} {
 		fields := value.Map{}
 		required := []string{}
 		switch action {
@@ -26,7 +26,7 @@ func ServeService(ctx context.Context, input io.Reader, out io.Writer, invoke fu
 			fields["repository"] = value.Map{"type": "string"}
 			fields["directory"] = value.Map{"type": "string"}
 			required = []string{"repository", "directory"}
-		case "submit":
+		case "submit", "coordinate":
 			for _, t := range tools() {
 				if t.Name == "start_workflow" {
 					fields["workflow"] = t.InputSchema
@@ -37,6 +37,14 @@ func ServeService(ctx context.Context, input io.Reader, out io.Writer, invoke fu
 			fields["priority"] = value.Map{"type": "integer", "minimum": 0, "maximum": 9}
 			fields["depends"] = value.Map{"type": "array", "items": value.Map{"type": "string"}}
 			required = []string{"key", "repository", "workflow"}
+			if action == "coordinate" {
+				delete(fields, "depends")
+				delete(fields, "key")
+				fields["after"] = value.Map{"type": "array", "items": value.Map{"type": "string"}}
+				fields["require_merge"] = value.Map{"type": "boolean"}
+				fields = value.Map{"key": value.Map{"type": "string"}, "children": value.Map{"type": "array", "minItems": 2, "maxItems": 64, "items": value.Map{"type": "object", "required": []string{"repository", "workflow"}, "properties": fields, "additionalProperties": false}}}
+				required = []string{"key", "children"}
+			}
 		}
 		schema := value.Map{"type": "object", "properties": fields, "additionalProperties": false}
 		if len(required) > 0 {

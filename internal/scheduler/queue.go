@@ -114,15 +114,23 @@ func (j *Job) fields() []any {
 
 // Submit returns the original job on exact replay, including after completion.
 func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
-	raw, resources, err := spec.encode()
-	if err != nil {
-		return Job{}, err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Job{}, err
 	}
 	defer tx.Rollback()
+	job, err := s.submit(ctx, tx, spec)
+	if err != nil {
+		return Job{}, err
+	}
+	return job, tx.Commit()
+}
+
+func (s *Store) submit(ctx context.Context, tx *sql.Tx, spec Spec) (Job, error) {
+	raw, resources, err := spec.encode()
+	if err != nil {
+		return Job{}, err
+	}
 	var job Job
 	var prior string
 	err = tx.QueryRowContext(ctx, "SELECT "+columns+",digest FROM jobs WHERE repo=? AND admission=?", spec.Repository, spec.Key).Scan(append(job.fields(), &prior)...)
@@ -159,7 +167,7 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 	// Issue publication can expose the new branch while its original
 	// workflow is still repairing it. Reserve the generated branch from
 	// admission through completion, including interrupted recovery.
-	if spec.Trigger != nil && spec.Trigger.Kind == "issue" {
+	if spec.Trigger != nil && spec.Trigger.Kind == "issue" || spec.Input["managed_workspace"] == true && spec.Input["development"] != nil {
 		generated := value.MustDigest([]string{"branch", spec.Repository, "dk-workflows/" + id})
 		if !slices.Contains(resources, generated) {
 			resources = append(resources, generated)
@@ -170,9 +178,6 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 			return Job{}, err
 		}
 	}
-	if err = tx.Commit(); err != nil {
-		return Job{}, err
-	}
 	return job, nil
 }
 
@@ -181,7 +186,9 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 const next = `SELECT ` + columns + `,spec,digest,recovering,phase='admitted' FROM jobs j
  WHERE state='queued'
  AND (SELECT mode='active' AND capacity>(SELECT count(*) FROM jobs WHERE state='running') FROM settings WHERE singleton=1)
- AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.predecessor WHERE d.job=j.id AND p.state!='succeeded')
+ AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.predecessor LEFT JOIN children child ON child.job=p.id LEFT JOIN pull_jobs link ON link.job=p.id
+ LEFT JOIN merged m ON m.repo=link.repo AND m.pr=link.pr
+ WHERE d.job=j.id AND (p.state!='succeeded' OR (child.require_merge=1 AND m.revision IS NULL)))
  AND NOT EXISTS(SELECT 1 FROM resources r JOIN resources other USING(resource)
  JOIN jobs active ON active.id=other.job WHERE r.job=j.id AND active.id!=j.id AND (active.state IN ('running','interrupted') OR (active.state='queued' AND active.recovering=1)))
  ORDER BY recovering DESC,min(9,priority+max(0,?-created)/60000) DESC,seq LIMIT 1`

@@ -23,7 +23,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("usage: service health|status|report|capabilities|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|mcp")
+		return errors.New("usage: service health|status|report|capabilities|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|coordinate|mcp")
 	}
 	action := args[0]
 	env := func(name string) string {
@@ -90,7 +90,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	case "onboard":
 		flags.StringVar(&repo, "repository", "", "github.com/owner/repo")
 		flags.StringVar(&dir, "directory", "", "absolute checkout root")
-	case "submit":
+	case "submit", "coordinate":
 		flags.StringVar(&file, "input", "", "JSON service submission")
 	case "queue":
 		flags.Int64Var(&after, "after", 0, "last sequence returned")
@@ -116,7 +116,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		})
 	case "onboard":
 		arguments = value.Map{"repository": repo, "directory": dir}
-	case "submit":
+	case "submit", "coordinate":
 		raw, _, err := storage.ReadRegular(file, 2<<20)
 		if err != nil {
 			return err
