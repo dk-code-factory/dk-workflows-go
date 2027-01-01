@@ -85,6 +85,10 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 	if !value.Text(d["assigned_instructions"]) {
 		d["assigned_instructions"] = "Return the required stage evidence and explicit completion."
 	}
+	m, err := s.Read()
+	if err != nil {
+		return err
+	}
 	inputs := value.Obj(d["inputs"])
 	for name := range inputs {
 		if strings.HasPrefix(name, "assessed_") {
@@ -94,7 +98,7 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 			if stage == "assessment" {
 				return errors.New("direct comparison must reuse the shared assessment")
 			}
-			request, err := requestArtifact(ctx, value.String(inputs[name]))
+			request, err := requestArtifact(ctx, value.String(inputs[name]), owner, value.Obj(m["entries"]))
 			if err != nil {
 				return err
 			}
@@ -106,10 +110,6 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 	}
 	if stage == "alignment" && !value.Text(inputs["alternatives_current_pr"]) {
 		return errors.New("alignment requires PR metadata")
-	}
-	m, err := s.Read()
-	if err != nil {
-		return err
 	}
 	paths, err := s.assessedPaths(ctx, item, value.Obj(m["entries"]))
 	if err != nil {
@@ -135,7 +135,7 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 	request := assessmentRequest(c.Components)
 	var snapshot value.Map
 	if request != nil {
-		live, liveErr := requestArtifact(ctx, value.String(request["path"]))
+		live, liveErr := requestArtifact(ctx, value.String(request["path"]), alternativeOwner(item), entries)
 		if liveErr != nil || !value.Equal(live, request) || !value.Equal(request["resource"], value.Obj(c.Components["inputs"])[assessedRequest]) {
 			return errors.New("direct alternatives request changed before admission")
 		}
@@ -161,7 +161,7 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 	if value.Text(item["decision"]) {
 		label += ":" + value.String(item["decision"])
 	}
-	if request != nil && stages[label] != nil && !value.Equal(assessmentRequest(value.Obj(entry["components"])), request) {
+	if request != nil && stages[label] != nil && !capturedRequest(value.Obj(entry["components"]), request) {
 		return errors.New("inventory request cannot repeat an unchanged decision")
 	}
 	delete(stages, label)
@@ -210,7 +210,9 @@ func (s *Store) assessedDependencies(ctx context.Context, entries value.Map, c C
 			return err
 		}
 		inherited := assessmentRequest(c.Components)["scope"] == "inventory" && (strings.HasPrefix(name, "selection_") || name == "comparison" && item["stage"] == "selection")
-		if name != "assessment" && !inherited && !value.Equal(assessmentRequest(value.Obj(value.Obj(entries[value.String(key)])["components"])), assessmentRequest(c.Components)) {
+		previous := value.Obj(value.Obj(entries[value.String(key)])["components"])
+		current := assessmentRequest(c.Components)
+		if name != "assessment" && !inherited && !value.Equal(assessmentRequest(previous), current) && !capturedRequest(previous, current) {
 			return errors.New("alternatives invocation changed across stages")
 		}
 		if name != "assessment" && value.Obj(record["commits"])["target"] != value.Obj(c.Provenance["commits"])["target"] {
@@ -230,7 +232,7 @@ func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, 
 	}
 	item := value.Obj(entry["managed"])
 	if request := assessmentRequest(c.Components); request != nil {
-		live, err := requestArtifact(ctx, value.String(request["path"]))
+		live, err := requestArtifact(ctx, value.String(request["path"]), alternativeOwner(item), entries)
 		if err != nil || !value.Equal(request, live) {
 			return errors.New("direct request changed during execution")
 		}
