@@ -32,6 +32,15 @@ type FlakeStep struct {
 	Log        []byte
 }
 
+type attemptSourceKey struct{}
+
+// WithAttemptSources observes validated current-attempt metadata before
+// download and the bounded archive before parsing. The observer must not
+// change the data or use it to authorize a decision.
+func WithAttemptSources(ctx context.Context, save func(value.Map, []byte) error) context.Context {
+	return context.WithValue(ctx, attemptSourceKey{}, save)
+}
+
 // FlakeAttempt resolves the exact attempt rather than the workflow run's
 // current jobs, which can change when someone reruns it. Only one uniquely
 // identified job's bounded step logs are opened.
@@ -94,6 +103,12 @@ func flakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID
 		(result.Conclusion != "success" && result.Conclusion != "failure") {
 		return FlakeJob{}, errors.New("attempt job has no supported terminal conclusion")
 	}
+	save, _ := ctx.Value(attemptSourceKey{}).(func(value.Map, []byte) error)
+	if save != nil {
+		if err := save(value.Map{"run": a, "jobs": rows}, nil); err != nil {
+			return FlakeJob{}, err
+		}
+	}
 	if !logs {
 		return result, nil
 	}
@@ -107,6 +122,14 @@ func flakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID
 	data, large, err := resources.CIResource(ctx, base+"/logs", maxFlakeLogArchive)
 	if err != nil || large {
 		return FlakeJob{}, errors.Join(err, errors.New("attempt log unavailable or exceeds archive bound"))
+	}
+	if save != nil {
+		if len(data) > maxFlakeLogArchive {
+			return FlakeJob{}, errors.New("attempt log exceeds archive bound")
+		}
+		if err := save(nil, data); err != nil {
+			return FlakeJob{}, err
+		}
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

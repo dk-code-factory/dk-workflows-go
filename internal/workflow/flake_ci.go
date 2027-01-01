@@ -179,6 +179,13 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	// may also discover unregistered failures alongside configured exceptions.
 	discover := configured && request != nil
 	observations := []any{}
+	var registry ci.Registry
+	if request != nil {
+		registry, err = ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, check := range jobs {
 		if err := ci.Phase(ctx, "failed job"); err != nil {
 			return nil, err
@@ -192,8 +199,24 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 		if !discover && !candidate("") && !matchingCheck(check) {
 			continue // The classifier will reject this uncovered job.
 		}
+		call := ctx
+		var sources value.Map
+		if request != nil {
+			call, sources = registry.TrackCheck(ctx, p.Head, check)
+		}
+		record := func(job github.FlakeJob, steps []any) {
+			if sources == nil {
+				sources = value.Map{}
+			}
+			sources["link"], sources["run_id"], sources["attempt"], sources["job_id"] = check["link"], job.Run, job.Attempt, job.JobID
+			sources["workflow"], sources["job"], sources["status"], sources["conclusion"] = job.Workflow, job.Job, "completed", job.Conclusion
+			if steps != nil {
+				sources["steps"] = steps
+			}
+			evidence = append(evidence, sources)
+		}
 		if candidate("") {
-			job, err := github.AttemptJob(ctx, c.api, c.repo, value.Int(check["run_id"]), value.Int(check["attempt"]), value.Int(check["job_id"]))
+			job, err := github.AttemptJob(call, c.api, c.repo, value.Int(check["run_id"]), value.Int(check["attempt"]), value.Int(check["job_id"]))
 			if err != nil || job.Head != p.Head || !strings.EqualFold(job.HeadRepository, p.HeadRepository) || job.Job != check["name"] || !value.Equal(job.WorkflowID, check["workflow"]) || job.Conclusion != "failure" {
 				return nil, errors.Join(err, errors.New("exception job differs from failed check"))
 			}
@@ -201,11 +224,11 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 				continue
 			}
 			if ci.Excepted(exceptions, "pipeline", value.Map{"workflow": job.Workflow, "job": job.Job}) {
-				evidence = append(evidence, value.Map{"link": check["link"], "run_id": job.Run, "attempt": job.Attempt, "job_id": job.JobID, "workflow": job.Workflow, "job": job.Job, "status": "completed", "conclusion": job.Conclusion})
+				record(job, nil)
 				continue
 			}
 		}
-		job, err := loadFailedFlakeJob(ctx, c, check, p)
+		job, err := loadFailedFlakeJob(call, c, check, p)
 		if err != nil {
 			return nil, err
 		}
@@ -250,8 +273,7 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 			steps = append(steps, value.Map{"number": step.Number, "status": "completed", "conclusion": "failure",
 				"report": value.Map{"tests": tests, "complete": true}})
 		}
-		evidence = append(evidence, value.Map{"link": check["link"], "run_id": job.Run, "attempt": job.Attempt, "job_id": job.JobID,
-			"workflow": job.Workflow, "job": job.Job, "status": "completed", "conclusion": job.Conclusion, "steps": steps})
+		record(job, steps)
 	}
 	if len(evidence) == 0 {
 		return nil, nil
@@ -264,10 +286,6 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	decision := ci.Evaluate(snapshot, source, current, r.Repository, exceptions)
 	decision["flake_checks"] = value.Map{"verified_at": checkedAt, "reverified": receipts, "unresolved": unresolved}
 	if discover && len(observations) > 0 && decision["result"] == "failure" {
-		registry, err := ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
-		if err != nil {
-			return nil, err
-		}
 		if err = registry.Save(ctx, historyObservations(r.Repository, observations)); err != nil {
 			return nil, err
 		}

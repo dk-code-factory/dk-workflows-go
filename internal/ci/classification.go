@@ -30,16 +30,25 @@ func ClassifyFailure(ctx context.Context, timeout time.Duration, progress func(v
 		if progress != nil {
 			progress(event)
 		}
-	}, run)
+	}, func(call context.Context) (value.Map, error) {
+		result, err := run(call)
+		if saveErr := retainChecks(partial, err); saveErr != nil {
+			return nil, errors.Join(err, saveErr)
+		}
+		return result, err
+	})
 	elapsed := time.Since(start)
 	timedOut := err != nil && (errors.Is(ctx.Err(), context.DeadlineExceeded) || timeout > 0 && elapsed >= timeout)
 	if result == nil {
 		result = Evaluate(snapshot, nil, nil, "", nil)
 	}
+	if path := partial["evidence_file"]; path != nil {
+		result["evidence_file"] = path
+	}
 	if err != nil {
 		result["result"] = "failure"
 		result["ignored_failures"] = []any{}
-		for _, key := range []string{"evidence_file", "targets_file", "discovery", "issue_errors"} {
+		for _, key := range []string{"targets_file", "discovery", "issue_errors"} {
 			if v, ok := partial[key]; ok {
 				result[key] = v
 			}

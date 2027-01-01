@@ -235,7 +235,17 @@ For a failed round, inspect `classification` for the time budget, elapsed
 time, last phase and timeout status. If classification times out, the
 failure report keeps the blockers observed so far and any available
 `evidence_file`, `targets_file`, discovery status and issue errors.
-Keep these files private. A late result cannot authorize a rerun.
+A late result cannot authorize a rerun.
+
+Current failure classification saves private evidence in `flake-evidence`
+beside the repository registry. The report includes completed checks and
+the interrupted check. Each `source_file` contains attempt metadata and
+the job inventory. Each `archive_file` holds the original bounded Actions
+log ZIP (up to 1 MiB) when downloaded. These archives can contain logs
+from other jobs in the attempt. Treat their contents as sensitive,
+untrusted input. Never publish them or extract them into the checkout.
+The directory must be private and cannot be a symbolic link. Files use
+mode 0600. Historical scans continue to cache normalized reports only.
 
 The private registry records the search claim before the first request.
 Repeated attempts with the same head, failures and exception policy reuse the claim, including
