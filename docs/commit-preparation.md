@@ -192,7 +192,12 @@ A complete report supplies `changed_locations`, `validation`,
 `unresolved_ambiguities` and `reference_verification_limits` arrays.
 Include at least one validation result or limitation. Return `prose_cleanup`
 with the assigned `baseline` and `head`, plus an existing `output` commit
-whose tree matches the current committed tree. Preserve protected examples,
+whose tree matches the current committed tree. Revision 2 requires a no-op
+to name the original input head. A pass with edits must report changed
+locations and may only modify regular files added or modified in the
+candidate diff. Keep file modes unchanged. Existing revision 1 claims
+retain their original completion rules during recovery.
+Preserve protected examples,
 links and identifiers. Report unavailable ASD-STE100 references explicitly.
 
 ## Checking message length
