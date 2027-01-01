@@ -163,7 +163,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		return Check(ctx, g.repo, "edit_code", "push_commits")
 	}
 	permission := map[string]string{
-		"initial-push": "push_commits", "integration-push": "push_commits", "fix-repair-push": "push_commits", "partition-push": "push_commits",
+		"push": "push_commits", "initial-push": "push_commits", "integration-push": "push_commits", "fix-repair-push": "push_commits", "partition-push": "push_commits",
 		"create-draft-pr": "create_prs", "initial-draft": "create_prs", "partition-draft": "create_prs", "mark-ready": "mark_ready", "convert-to-draft": "edit_pr",
 		"ci-approve": "approve_fork_ci", "ci-rerun": "rerun_ci", "dismiss-suggestion": "dismiss_suggestions",
 		"reply-inline": "respond_to_feedback", "reply-comment": "respond_to_feedback", "resolve-thread": "resolve_threads",

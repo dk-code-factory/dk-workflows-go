@@ -24,6 +24,11 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 	kind := value.String(raw["kind"])
 	var specific []string
 	switch kind {
+	case "push":
+		specific = []string{"branch", "commit", "tree", "create_branch", "authorize_push"}
+		if _, ok := raw["create_branch"].(bool); !ok || raw["authorize_push"] != true || !value.Text(raw["branch"]) || !publicationSHA.MatchString(value.String(raw["commit"])) || !publicationSHA.MatchString(value.String(raw["tree"])) {
+			return "", errors.New("push requires explicit approval, branch, creation mode, full commit and tree")
+		}
 	case "partition-pr":
 		specific = []string{"proposal", "plan_digest", "authorize_partition"}
 		if raw["authorize_partition"] != true || value.Obj(raw["proposal"]) == nil || !value.Text(raw["plan_digest"]) {
@@ -128,6 +133,9 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if kind == "push" {
+		return r.publishBranch(ctx, request, raw, journal)
 	}
 	if kind == "partition-pr" {
 		return r.publishPartition(ctx, request, raw, journal)
@@ -370,16 +378,25 @@ func (r *Runtime) publicationOwner(access value.Map) (string, error) {
 
 func (r *Runtime) checkPublicationAction(ctx context.Context, request Request, approved, access value.Map) error {
 	action := policies.Action{Boundary: "publication", Paths: []string{}, Evidence: value.MustDigest(approved)}
+	if approved["kind"] == "push" {
+		action.Boundary = "push"
+	}
 	if path := value.String(access["path"]); path != "" {
 		action.Paths = append(action.Paths, path)
 	}
 	for _, raw := range value.List(approved["comments"]) {
 		action.Paths = append(action.Paths, value.String(value.Obj(raw)["path"]))
 	}
-	if (approved["kind"] == "merge-pr" || approved["kind"] == "partition-pr" || approved["kind"] == "create-draft-pr") && (request.DecisionPolicies != nil || request.development != nil) {
+	if (approved["kind"] == "merge-pr" || approved["kind"] == "partition-pr" || approved["kind"] == "create-draft-pr" || approved["kind"] == "push") && (request.DecisionPolicies != nil || request.development != nil) {
 		target, head := value.String(approved["target"]), value.String(approved["head"])
 		if approved["kind"] == "create-draft-pr" {
 			target, head = value.String(approved["base_sha"]), value.String(approved["branch_sha"])
+		}
+		if approved["kind"] == "push" {
+			target, head = value.String(approved["head"]), value.String(approved["commit"])
+			if approved["create_branch"] == true {
+				target = value.String(approved["target"])
+			}
 		}
 		changes, err := gitstate.MergePublicationChanges(ctx, r.Directory, target, head)
 		if err != nil {

@@ -352,3 +352,28 @@ so concurrent branch changes remain possible. The journal rechecks both
 tips and the returned draft. After a lost response, resume the same workflow.
 Recovery requires a single new draft matching both repositories, branches,
 commit IDs, author and text. An ambiguous result stays blocked.
+
+## Publish a reviewed commit
+
+Use an explicit `dk-workflows:dk-pr-publish` run for an owned, same-repository
+PR. Supply its `pr`, reviewed `head`, `base` and `target` in
+`inputs.publication` along with the following fields.
+
+| Field | Required value |
+| --- | --- |
+| `kind` | `push` |
+| `authorize_push` | `true` |
+| `branch` | Exact branch name without the refs prefix |
+| `commit`, `tree` | Full object IDs of the approved local commit and tree |
+| `create_branch` | `false` to advance the PR branch, `true` for an absent branch |
+
+The checkout comes from the workflow and the HTTPS destination comes from
+the canonical repository. Use a direct Git configuration without URL
+rewrites, automatic tag following or submodule recursion. Updates must
+descend from the reviewed PR head. New branches must descend from the
+current target. Git enforces the original expected tip or absence at push
+time. The fix policy must permit `push_commits`.
+
+Resume the same workflow to reconcile a lost result. The journal requires
+the original Git response and checks the published branch again. A changed
+tip blocks completion. An observed tip alone cannot prove who pushed it.
