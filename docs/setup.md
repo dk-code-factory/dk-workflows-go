@@ -588,3 +588,26 @@ to `upgrade-start` to require the same inputs at reservation. The reservation
 retains this initial fingerprint. Later assessments still check their own
 inputs and proposed operations. Reconcile any unfinished configuration
 admission before upgrading. The installed baseline remains a no-op.
+
+## Private onboarding report
+
+Run `dk-workflows setup report --directory CHECKOUT --repository github.com/o/r`
+for a fresh private report. Include `--upstream` for inherited settings, `--pr`
+for partition choices and `--ask-file` for additional instructions. The command
+reads the current inventory, configuration and applicable preferences. It saves
+no source choice, workflow record or report. The default remains all sources.
+Keep the output private.
+
+When guidance exists, the selected Codex or Claude provider receives inspected
+text, including excluded documents for evidence and known ancestor instructions.
+The assignment has no repository tools. Check that this content may be shared
+with the provider. SDK or provider logs can retain inputs. For local discovery
+without a model use `setup`.
+
+The report distinguishes selected rules, excluded evidence and host guidance.
+Review each rule and fact against its cited path, line and quote. The controller
+checks references and source coverage. Interpretation remains a model judgment.
+Conflicts, missing settings, unreadable files or incomplete discovery can leave
+`complete` false. Check `gaps` and `conflicts` before resuming. Changes during
+inspection require a refresh. Every resumed workflow still checks live inputs
+and its own permissions.

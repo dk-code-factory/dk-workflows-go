@@ -141,6 +141,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	if op == "config" && len(args) > 0 && (args[0] == "history" || args[0] == "request-show") {
 		return configHistoryCommand(ctx, args[0], args[1:], out, diagnostics, loc)
 	}
+	if op == "setup" && len(args) > 0 && args[0] == "report" {
+		return nativeInspection(ctx, "setup report", args[1:], out, diagnostics, loc)
+	}
 	if op == "commit" && sub == "draft" {
 		return nativeInspection(ctx, "commit draft", args, out, diagnostics, loc)
 	}

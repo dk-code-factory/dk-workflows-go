@@ -38,7 +38,7 @@ func nativeInspection(ctx context.Context, action string, args []string, out, lo
 	if action == "commit draft" {
 		f.StringVar(&template, "template", "", "explicit commit template")
 		f.StringVar(&options, "options", "", "local message options JSON")
-	} else {
+	} else if action == "config inspect" {
 		f.StringVar(&skill, "skill", "", "target skill")
 		f.Func("section", "selected settings section (repeatable)", func(s string) error { sections = append(sections, s); return nil })
 	}
@@ -48,9 +48,12 @@ func nativeInspection(ctx context.Context, action string, args []string, out, lo
 	if f.NArg() != 0 || skill != "" && len(sections) > 0 || !filepath.IsAbs(*runtime) || (*provider != "codex" && *provider != "claude") {
 		return errors.New("invalid arguments, expected an absolute runtime and provider codex or claude")
 	}
-	raw, _, err := storage.ReadRegular(*ask, 1<<20)
-	if err != nil || !utf8.Valid(raw) || !value.Text(string(raw)) {
-		return errors.Join(err, errors.New("original UTF-8 --ask-file required"))
+	raw := []byte("Report current repository rules, facts and conflicts.")
+	if action != "setup report" || *ask != "" {
+		raw, _, err = storage.ReadRegular(*ask, 1<<20)
+		if err != nil || !utf8.Valid(raw) || !value.Text(string(raw)) {
+			return errors.Join(err, errors.New("original UTF-8 --ask-file required"))
+		}
 	}
 	directory, err := filepath.Abs(*dir)
 	if err != nil {
@@ -67,6 +70,13 @@ func nativeInspection(ctx context.Context, action string, args []string, out, lo
 	worker := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtime}, Provider: agents.Provider(*provider), Model: *model, Directory: directory, Concurrency: 1, Config: loader, Repository: repository, Upstream: upstream}
 	engine := workflow.Engine{Config: loader, Repository: repository, Upstream: upstream, Worker: worker, Concurrency: 1}
 	controller := workflow.Runtime{Engine: &engine, Locations: loc, Directory: directory, Repository: repository, PR: *pr}
+	if action == "setup report" {
+		result, err := controller.OnboardReport(ctx, string(raw))
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
+	}
 	if action == "commit draft" {
 		worker.Tools = workflow.DraftTools
 		opts, err := read(options)
