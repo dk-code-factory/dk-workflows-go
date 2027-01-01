@@ -164,3 +164,11 @@ before drawing conclusions. The response previews 20 items per list.
 The private `evidence_file` contains the full collected lists, revision,
 run, attempt, job and step identities, source and log digests. Raw logs
 stay in memory. The report grants no waiver or rerun permission.
+
+Repeated history scans reread live run metadata and job inventories. The
+reader can reuse complete, private, digest-checked named outcomes for the
+same repository, workflow, revision, attempt, filters and parser version.
+Incomplete records, changed inputs, corrupt files and separately expiring
+shard artifacts require fresh collection. `cached_attempts` counts hits.
+`cache_write_errors` counts failures to retain optional cache entries.
+A cached result is never used for current PR classification or rerun approval.
