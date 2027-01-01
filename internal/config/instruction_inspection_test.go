@@ -55,3 +55,38 @@ func TestInstructionInspection(t *testing.T) {
 		t.Fatal(after, err)
 	}
 }
+
+func TestInstructionSelectionReadiness(t *testing.T) {
+	t.Parallel()
+	ctx, l, dir, repo := t.Context(), loader(t), t.TempDir(), "github.com/o/r"
+	setupFile(t, dir, "AGENTS.md", "guide")
+	path, err := l.admissionPath(repo, "instruction-sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": "all", "include": []any{"team.txt"}, "exclude": []any{}}}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := l.Instructions(ctx, dir, repo, "", false)
+	if err != nil || report["status"] != "blocked" || report["complete"] != false {
+		t.Fatal(report, err)
+	}
+	for _, discovery := range []bool{true, false} {
+		if _, err := l.Instructions(ctx, dir, repo, "AGENTS.md", discovery); err == nil || !strings.Contains(err.Error(), "team.txt") {
+			t.Fatal(err)
+		}
+	}
+	report, err = l.Instructions(ctx, dir, "github.com/o/other", "", false)
+	if err != nil || report["status"] != "ready" {
+		t.Fatal(report, err)
+	}
+	setupFile(t, dir, "team.txt", "team")
+	report, err = l.Instructions(ctx, dir, repo, "", false)
+	if err != nil || report["status"] != "ready" || report["initialized"] != true {
+		t.Fatal(report, err)
+	}
+	item, err := l.Instructions(ctx, dir, repo, "team.txt", false)
+	if err != nil || item["adopted"] != true || item["text"] != "team" {
+		t.Fatal(item, err)
+	}
+}

@@ -179,6 +179,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
 	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
+	if op == "instructions" {
+		flags.StringVar(directory, "checkout", ".", "checkout directory")
+	}
 	var policyScope string
 	if op == "pr" && sub == "size" || op == "ci" && sub == "exceptions" {
 		flags.StringVar(&policyScope, "scope", "effective", "policy scope")
@@ -247,14 +250,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	}
 	switch op {
 	case "instructions":
-		if sub == "list" && (*sourcePath != "" || *discovery) || sub == "read" && *sourcePath == "" || sub != "read" && sub != "list" {
-			return errors.New("instructions list or read --source PATH [--discovery] required")
+		listing := sub == "list" || sub == "show"
+		if listing && (*sourcePath != "" || *discovery) || !listing && (sub != "read" || *sourcePath == "") {
+			return errors.New("instructions show, list or read --source PATH [--discovery] required")
 		}
 		result, err := loader.Instructions(ctx, *directory, *repo, *sourcePath, *discovery)
 		if err != nil {
 			return err
 		}
-		return emit(out, result)
+		if err := emit(out, result); err != nil {
+			return err
+		}
+		if sub == "show" && result["status"] == "blocked" {
+			return errors.New("instruction selection is incomplete")
+		}
+		return nil
 	case "issue":
 		if *pr != "" {
 			return errors.New("issue commands require repository scope without PR authority")

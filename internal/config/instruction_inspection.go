@@ -3,7 +3,9 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
@@ -57,7 +59,16 @@ func (l Loader) Instructions(ctx context.Context, directory, repo, source string
 		for i := range inv.Sources {
 			inv.Sources[i].Text = ""
 		}
-		return value.Map{"repository": inv.Repository, "policy": inv.Policy, "sources": inv.Sources, "complete": inv.Complete, "unresolved": inv.Unresolved, "host_limitations": "Host instructions remain in effect regardless of this selection."}, nil
+		status := "ready"
+		if !inv.Complete {
+			status = "blocked"
+		}
+		return value.Map{"initialized": true, "status": status, "repository": inv.Repository, "policy": inv.Policy, "sources": inv.Sources, "complete": inv.Complete, "unresolved": inv.Unresolved, "host_limitations": "Host instructions remain in effect regardless of this selection."}, nil
+	}
+	for _, item := range inv.Sources {
+		if item.Status != "inspected" && slices.Contains(inv.Policy.Include, item.Path) {
+			return nil, fmt.Errorf("included instruction source unavailable or unsafe: %s", item.Path)
+		}
 	}
 	if !sourceRelative(source) {
 		return nil, errors.New("repository-relative instruction path required")

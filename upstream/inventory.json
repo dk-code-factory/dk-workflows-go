@@ -2513,18 +2513,19 @@
     {
       "acceptanceTests": [
         "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers",
-        "internal/config.TestInstructionInspection"
+        "internal/config.TestInstructionInspection",
+        "internal/config.TestInstructionSelectionReadiness"
       ],
       "goImplementation": [
         "internal/config/setup.go",
         "internal/config/instruction_inspection.go"
       ],
-      "issue": 266,
+      "issue": 446,
       "kind": "entrypoint",
       "path": "scripts/instruction_sources.py",
-      "scope": "Repository guidance inspection and policy-selected reads with separate evidence-only discovery, private source selection, proposal freshness and setup blockers.",
+      "scope": "Scoped offline show and read with checkout selection, explicit inclusion readiness, metadata-only reports, selected sources and evidence-only discovery. The Go CLI uses subcommand-first flags.",
       "source_sha256": "c2094c25ad58cbefbf6ebc5f2c5900b08511549895d5f7d0d1e72eee9e9dae45",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]

@@ -2,15 +2,20 @@
 
 ## Inspect instruction sources
 
-Run these commands from the checkout or supply `--directory`.
+Run these commands from the checkout or supply `--directory` or `--checkout`.
 
 ```sh
+dk-workflows instructions show
 dk-workflows instructions list
 dk-workflows instructions read --source CONTRIBUTING.md
 dk-workflows instructions read --source docs/team.md --discovery
 ```
 
 Listing shows source selection and availability without file contents.
+Both `show` and `list` report readiness. When inspection is incomplete,
+`show` exits with an error after printing the report. Use `list` to inspect
+the same diagnostics without requiring readiness. Restore missing or unsafe
+explicitly included sources before any read, including discovery.
 Normal reads require an adopted source. Explicit discovery can inspect a
 regular text file in the checkout without adopting it. Host requirements
 remain in effect regardless of the repository source policy. Use the
