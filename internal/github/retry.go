@@ -13,6 +13,10 @@ import (
 
 var queryStart = regexp.MustCompile(`^\s*(?:query\b|\{)`)
 var writes = regexp.MustCompile(`(?i)\b(?:mutation|subscription)\b`)
+
+// ErrNotFound means unavailable to this reader. It cannot establish deletion.
+var ErrNotFound = errors.New("GitHub resource unavailable to reader")
+var notFound = regexp.MustCompile(`\bHTTP 404\b`)
 var permanent = regexp.MustCompile(`(?i)HTTP (?:401|403|429)|not authenticated|authentication failed|bad credentials|rate limit`)
 var transient = regexp.MustCompile(`(?i)HTTP 5[0-9][0-9]\b|error connecting to|TLS handshake timeout|connection reset|connection refused|unexpected EOF|no such host|context deadline exceeded|net/http:.*timeout`)
 
@@ -34,8 +38,13 @@ type transientRead struct{ cause error }
 func (e *transientRead) Error() string { return e.cause.Error() }
 func (e *transientRead) Unwrap() error { return e.cause }
 func readFailure(err error, stderr *nativeAPIOutput) error {
-	if err != nil && stderr != nil && stderr.count <= int64(stderr.limit) && !permanent.Match(stderr.prefix) && transient.Match(stderr.prefix) {
-		return &transientRead{err}
+	if err != nil && stderr != nil && stderr.count <= int64(stderr.limit) && !permanent.Match(stderr.prefix) {
+		if transient.Match(stderr.prefix) {
+			return &transientRead{err}
+		}
+		if notFound.Match(stderr.prefix) {
+			return errors.Join(err, ErrNotFound)
+		}
 	}
 	return err
 }

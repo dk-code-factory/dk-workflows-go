@@ -128,6 +128,10 @@ func (j Journal) ReviewRecovery(ctx context.Context, path, action string, d valu
 	if err != nil {
 		return nil, err
 	}
+	switch action {
+	case "inspect-reply", "dispose-reply", "reconcile-reply":
+		return j.recoverReply(ctx, path, op, action, d)
+	}
 	if action == "reconcile-review-request" {
 		record, err := j.currentReviewDecision(ctx, op)
 		if err != nil {

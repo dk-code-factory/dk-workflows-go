@@ -140,3 +140,37 @@ its discussion evidence. Go binds the proposed follow-up to the verified
 finding and location, rechecks the original discussion digest and applies
 the parent review permissions. A missing inline comment in either API view
 requires a fresh read. The resulting follow-ups remain private proposals.
+
+## Reassessing a verified reply
+
+Use these commands for an original verified reply with a retained structured
+feedback source. A pending send still requires ordinary reconciliation.
+
+```sh
+dk-workflows publication inspect-reply --operation "$original"
+dk-workflows publication dispose-reply --operation "$original" --input decision.json
+dk-workflows publication reconcile-reply --operation "$original"
+```
+
+Inspection records the PR, actor, source, thread and reply evidence. Treat
+`unavailable` as a limit on what the current identity can see. Conflicting
+observations or lost source access block the decision. Keep the report private.
+
+Use the inspected fingerprint and a reason in the decision file.
+
+```json
+{"decision":"replacement_required","reason":"The reviewer still needs the test results.","observation":"<fingerprint>"}
+```
+
+Use `no_replacement` when no further answer is needed. This is the only
+decision allowed for a present original. A changed observation requires fresh
+inspection and assessment.
+
+To replace an answer, submit a new explicit `dk-pr-publish` request with the
+current head, base and target, the same PR, kind, source and inline parent,
+and the reviewed body. Set `replaces` to the original absolute operation
+path, `reply_disposition` to the returned disposition ID and `authorization`
+to a separate approval for that publication. The journal links one replacement
+per decision. Resume that operation if interrupted. Reconciliation checks the
+linked answer is still present and reports the original historical receipt.
+Thread resolution still requires a live matching answer.

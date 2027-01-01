@@ -227,6 +227,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 			return m, nil
 		}
 	}
+	if e = j.linkReplacement(ctx, approved, ""); e != nil {
+		return nil, e
+	}
 	directory, e := os.MkdirTemp(scope, "workflow-")
 	if e != nil {
 		return nil, e
@@ -244,6 +247,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		m["origin"] = value.Map{}
 	}
 	if e = storage.Write(path, m); e != nil {
+		return nil, e
+	}
+	if e = j.linkReplacement(ctx, approved, path); e != nil {
 		return nil, e
 	}
 	m["operation"] = path
@@ -392,6 +398,9 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 	}
 	if status == "pending" || status == "verified" || reconcile {
 		return receipt(true)
+	}
+	if e = j.linkReplacement(ctx, value.Obj(value.Obj(m["request"])["approved"]), path); e != nil {
+		return nil, e
 	}
 	if e = p.Check(ctx, m, false); e != nil {
 		return nil, &Diagnostic{"publication_not_ready", path, e}
