@@ -782,3 +782,12 @@ nested reviewers. Omit `--process` to check all configured processes.
 The optional capability and native review files use the same format as
 skill preflight. A named task location looks like
 `/processes/pr-fix/tasks/read_feedback`.
+
+Use `config show --repository github.com/o/r --section drafting --section completion`
+to inspect selected effective settings. Each section may appear once. The other
+choices are `workflow`, `rules`, `commit-policy`, `pr-size`, `ci-exceptions`,
+`pr-partition`, `preferences` and `instruction-sources`. Supply the exact matching
+`--pr` URL for partition decisions and `--directory` for checkout inspection.
+Workflow sections include built-in defaults. Drafting reports each role's
+winning file, while completion falls back to the bundled prompt only when
+no saved prompt exists. Unselected domains are skipped.

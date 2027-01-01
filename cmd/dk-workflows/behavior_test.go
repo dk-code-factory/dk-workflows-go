@@ -89,6 +89,10 @@ func TestWorkflowProcessCommands(t *testing.T) {
 		}
 		return report
 	}
+	selected := invoke("show", "--section", "completion", "--section", "workflow")
+	if len(selected) != 2 || value.Obj(selected["completion"])["source"] != "default" || selected["workflow"] == nil {
+		t.Fatal(selected)
+	}
 	if len(value.Obj(invoke("show")["settings"])) != 0 || len(value.Obj(value.Obj(invoke("show", "--expanded")["settings"])["processes"])) != 6 {
 		t.Fatal("scope expansion")
 	}
