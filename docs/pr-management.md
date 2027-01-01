@@ -108,8 +108,21 @@ a `reason`, and `behavior` set to `retain`, `split_related` or
 explaining their effect. For a split, supply `parts` in dependency order.
 Each entry names a `branch`, `base` branch and full `head` commit in the
 local object database. Include the boundary's `reason`, `ownership` and
-`validation` evidence. These are caller-supplied review notes. Review the
-actual test results before approving the plan.
+`validation` evidence. For named tests, provide a validation object with the
+tested `head`, `tree`, `command` and original text `output`. Use complete
+Go test JSON, JUnit XML, pytest or Jest reports up to 128 KiB. Reports
+must match the proposed commit and tree and contain passing named tests.
+A skipped, failed or incomplete result blocks this form of validation.
+The command is recorded as text and never executed.
+
+The planner independently rebuilds each tree from the original changes
+and its dependency using a private index. Inspect `checks` for each
+branch's replay result, named tests and report digest. A text-only
+`validation` remains a `caller_note`. A parsed `caller_report` establishes
+what the supplied output says. Only the caller can attest that the stated
+command produced it on the named revision. Review actual results before
+approving publication. New cleanup receipts retain these checks across
+reconciliation. Older receipts may omit them.
 
 The native `dk-pr-split` assessment receives this snapshot and proposes
 boundaries. To build candidate commits, use `pr prepare-partition` with

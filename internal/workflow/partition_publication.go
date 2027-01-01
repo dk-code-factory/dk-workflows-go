@@ -212,7 +212,7 @@ func (r *Runtime) publishPartition(ctx context.Context, request Request, raw val
 			if err != nil || receipt["status"] != "verified" {
 				return out, errors.Join(err, errors.New("source cleanup unverified"))
 			}
-			return complete(request, value.Map{"publication": receipt, "drafts": a["drafts"], "recovery": recovery}), nil
+			return complete(request, value.Map{"publication": receipt, "drafts": a["drafts"], "recovery": recovery, "checks": a["checks"]}), nil
 		}
 	}
 	if err := guard(ctx); err != nil {
@@ -240,6 +240,9 @@ func (r *Runtime) publishPartition(ctx context.Context, request Request, raw val
 			}
 			auth := value.Map{"run": request.ID, "intent": value.MustDigest(raw), "index": i, "kind": kind}
 			a := value.Map{"publication_authority": auth, "partition_run": request.ID, "intent": value.MustDigest(raw), "boundary": row, "actor": actor, "final": last, "drafts": drafts}
+			if last {
+				a["checks"] = plan["checks"]
+			}
 			if kind == "partition-draft" {
 				a["draft"] = value.Map{"head": row["branch"], "base": row["base"], "title": part["title"], "body": part["body"], "draft": true}
 			}
@@ -247,6 +250,9 @@ func (r *Runtime) publishPartition(ctx context.Context, request Request, raw val
 			for _, existing := range ops {
 				prior := value.Obj(value.Obj(existing["request"])["approved"])
 				if value.Equal(prior["publication_authority"], auth) {
+					if last && prior["checks"] == nil {
+						delete(a, "checks")
+					}
 					op = existing
 					break
 				}
@@ -267,7 +273,7 @@ func (r *Runtime) publishPartition(ctx context.Context, request Request, raw val
 				drafts = append(drafts, value.Map{"operation": step.path, "receipt": receipt["receipt"], "draft": a["draft"], "boundary": row})
 			}
 			if last {
-				return complete(request, value.Map{"publication": receipt, "drafts": drafts, "recovery": recovery}), nil
+				return complete(request, value.Map{"publication": receipt, "drafts": drafts, "recovery": recovery, "checks": plan["checks"]}), nil
 			}
 		}
 	}

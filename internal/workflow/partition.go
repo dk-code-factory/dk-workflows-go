@@ -141,6 +141,10 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 	if err != nil {
 		return nil, err
 	}
+	if err = gitstate.CheckPartitionTrees(ctx, r.Directory, proof); err != nil {
+		return nil, err
+	}
+	checks := []any{}
 	report["commit_policy"] = policy
 	for i, item := range parts {
 		boundary := value.Obj(value.List(proof["boundaries"])[i])
@@ -152,7 +156,12 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 			return nil, err
 		}
 		row := value.Obj(item)
-		if !value.Text(row["reason"]) || !value.Text(row["validation"]) || !value.Text(row["ownership"]) {
+		check, err := partitionCheck(ctx, boundary, row["validation"])
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, check)
+		if !value.Text(row["reason"]) || !value.Text(row["ownership"]) {
 			return nil, errors.New("each boundary needs a reason, ownership and validation evidence")
 		}
 		if i < len(parts)-1 && (!value.Text(row["title"]) || strings.ContainsAny(value.String(row["title"]), "\n\r") || !strings.Contains(value.String(row["body"]), r.PR)) {
@@ -167,7 +176,10 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 		}
 	}
 	report["action_id"], report["proof"], report["parts"], report["behavior"] = action, proof, parts, proposal["behavior"]
+	// The existing approval digest already covers complete original parts and
+	// exact boundary pins. Derived checks do not change a retained approval.
 	report["digest"] = value.MustDigest(report)
+	report["checks"] = checks
 	return report, nil
 }
 
