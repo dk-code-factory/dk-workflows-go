@@ -9,6 +9,10 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+// Only PrepareTasks can opt into rebuilding. The resulting capture still
+// requires a sourced authorization before locked admission.
+type rebuildingFix struct{}
+
 func legacyDescriptor(item value.Map) bool { return alternativeKind(item) == "alternatives" }
 
 func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo string, item, d value.Map) error {
@@ -84,6 +88,9 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 		for _, raw := range entries {
 			entry := value.Obj(raw)
 			m := value.Obj(entry["managed"])
+			if ctx.Value(rebuildingFix{}) == true && m["stage"] == stage {
+				continue
+			}
 			if legacyDescriptor(m) && alternativeOwner(m) == owner && entry["result"] != nil && !FixStageMatches(value.String(m["stage"]), value.Obj(entry["components"]), policy) {
 				return errors.New("initial fix alternatives settings changed; explicit reassessment required")
 			}
@@ -204,7 +211,15 @@ func (s *Store) admitLegacy(ctx context.Context, entries, item value.Map, c Capt
 		return errors.New("resume the retained alternatives chain")
 	}
 	if entry := value.Obj(entries[c.Key]); entry != nil {
-		if !value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components) {
+		if record := reassessmentRecord(c.Components); record != nil {
+			prior := value.Obj(entry["managed"])
+			if owner != fixOwner || !legacyDescriptor(prior) || alternativeOwner(prior) != owner || prior["stage"] != item["stage"] || !value.Equal(record, item["reassessment"]) {
+				return errors.New("wrong initial fix reassessment")
+			}
+			if _, err := s.validateReassessment(entry, c); err != nil {
+				return err
+			}
+		} else if !value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components) {
 			return errors.New("original alternatives assignment changed")
 		}
 	}

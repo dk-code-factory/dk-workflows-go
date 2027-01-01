@@ -139,6 +139,16 @@ original result, current inputs, direct request and original run again at
 admission. CI repairs and reruns cannot substitute for a review cycle.
 A superseded request ID cannot authorize another reassessment.
 
+For a managed initial fix stage, use `task prepare` with the original
+`run`, an explicit review `cycle`, one rebuilt alternatives descriptor in
+`tasks`, and the authorization object above as a top-level `reassessment`
+field. This command claims work and charges the review allowance on a new
+invocation. The controller stores the binding. Reopen by task key without
+resubmitting the binding. Retain the original request file unchanged for
+recovery and later verification. A new assessment or comparison can make
+dependent stages stale. Check `task legacy-alternatives-plan` before
+continuing.
+
 ## Binding repository instructions
 
 Use `dk-workflows task bind --directory "$checkout" --spec draft.json > task.json`

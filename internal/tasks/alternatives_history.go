@@ -132,6 +132,14 @@ func (s *Store) historicalAlternative(entry value.Map) (value.Map, error) {
 		return nil, errors.New("historical alternatives require a complete capture and checklist")
 	}
 	components := value.Obj(entry["components"])
+	if record := reassessmentRecord(components); record != nil || managed["reassessment"] != nil {
+		if record == nil || !value.Equal(record, managed["reassessment"]) {
+			return nil, errors.New("missing or changed managed reassessment binding")
+		}
+		if _, err := s.validateReassessment(entry, Capture{Key: value.String(entry["key"]), Components: components, Fingerprint: value.String(saved["fingerprint"])}); err != nil {
+			return nil, err
+		}
+	}
 	options := value.Obj(components["options"])
 	assigned := value.Obj(options["alternatives"])
 	if assigned == nil {

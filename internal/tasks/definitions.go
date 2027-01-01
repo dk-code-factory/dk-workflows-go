@@ -239,6 +239,13 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 			original["instruction_policy"] = guidance.Binding
 		}
 	}
+	if record, ok := descriptor["reassessment"]; ok {
+		if !legacyDescriptor(descriptor) || alternativeOwner(descriptor) != fixOwner || value.Obj(record) == nil {
+			return nil, errors.New("invalid managed reassessment")
+		}
+		value.Obj(spec["inputs"])[reassessmentOption] = value.Obj(value.Obj(record)["request"])["source"]
+		value.Obj(spec["options"])[reassessmentOption] = record
+	}
 	return spec, nil
 }
 
@@ -246,6 +253,10 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 	for name, raw := range request {
 		switch name {
 		case "tasks":
+		case "reassessment":
+			if len(value.Obj(raw)) != 3 || len(value.List(request["tasks"])) != 1 || request["ci_repair"] == true || request["ci_rerun"] == true {
+				return nil, errors.New("reassess one rebuilt fix stage with review allowance")
+			}
 		case "run", "cycle", "head":
 			if raw != nil && !value.Text(raw) {
 				return nil, errors.New("invalid task execution identity")
@@ -279,6 +290,13 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 		descriptor := value.Clone(item).(value.Map)
 		key := value.String(item["key"])
 		_, reopen := item["key"]
+		if _, supplied := item["reassessment"]; supplied {
+			return nil, errors.New("retained reassessment bindings cannot be supplied directly")
+		}
+		auth := value.Obj(request["reassessment"])
+		if auth != nil && (reopen || !legacyDescriptor(item) || item["skill"] != fixOwner) {
+			return nil, errors.New("reassessment requires a rebuilt initial fix descriptor")
+		}
 		if reopen {
 			prior := value.Obj(value.Obj(entries[key])["managed"])
 			if prior == nil {
@@ -318,9 +336,20 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 		if err := occurrenceOptions(descriptor, request, &o); err != nil {
 			return nil, err
 		}
-		spec, err := s.taskDefinition(ctx, descriptor, reopen)
+		buildCtx := ctx
+		if auth != nil {
+			buildCtx = context.WithValue(ctx, rebuildingFix{}, true)
+		}
+		spec, err := s.taskDefinition(buildCtx, descriptor, reopen)
 		if err != nil {
 			return nil, err
+		}
+		if auth != nil {
+			spec, err = s.PrepareReassessment(ctx, spec, auth)
+			if err != nil {
+				return nil, err
+			}
+			descriptor["reassessment"] = value.Obj(spec["options"])[reassessmentOption]
 		}
 		c, err := CaptureSpec(ctx, spec)
 		if err != nil {
@@ -354,6 +383,11 @@ func (s *Store) savedTask(ctx context.Context, key string, entry value.Map) (val
 	c, err := CaptureSpec(ctx, spec)
 	if err != nil {
 		return nil, Capture{}, err
+	}
+	if descriptor["reassessment"] != nil {
+		if _, err := s.validateReassessment(entry, c); err != nil {
+			return nil, Capture{}, err
+		}
 	}
 	if c.Key != key {
 		return nil, Capture{}, errors.New("saved task identity changed")
