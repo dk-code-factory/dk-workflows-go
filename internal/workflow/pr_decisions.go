@@ -111,9 +111,16 @@ func validateDecisionEntries(entries []any, sources value.Map) error {
 // Read the original native report independently of the worker's projection.
 // Language review may reword choices but cannot change their scope or sources.
 func (r *Runtime) decisionPass(ctx context.Context, child Request) (Outcome, error) {
+	child.prDecisionReview = true
 	out, err := r.Engine.execute(ctx, child, []string{prDecisionSkill})
 	if err != nil || !outcomeSatisfied(out) {
 		return out, errors.Join(err, errors.New("PR decision assessment incomplete"))
+	}
+	if sdk, ok := r.Engine.Worker.(*SDKWorker); ok && r.Engine.Lifecycle == nil {
+		out.NativeEvidence, err = sdk.retainedEvidence(ctx, child, out)
+		if err != nil {
+			return out, err
+		}
 	}
 	raw, err := tasks.ValidateNativeReceiptOutput(ctx, r.Locations, child.ID, out.NativeEvidence)
 	if err != nil {

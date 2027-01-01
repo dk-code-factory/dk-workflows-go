@@ -40,6 +40,7 @@ func joinObservedFailure(cause, observation error) error {
 
 type Request struct {
 	compareBeforeFix                 bool
+	prDecisionReview                 bool
 	flakeOptions                     value.Map
 	incomingResults                  []Outcome
 	assessedCheck                    func(context.Context) error
