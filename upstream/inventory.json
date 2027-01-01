@@ -233,20 +233,27 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestCommitPolicyRules",
-        "internal/workflow.TestCommitPolicyProvider"
+        "internal/workflow.TestCommitPolicyProvider",
+        "internal/config.TestCommitPolicyScope",
+        "internal/config.TestDomainBatchAdapters",
+        "internal/config.TestDomainBatchRejectsUnsafeOperations",
+        "internal/tasks.TestCommitPolicyHandoff"
       ],
       "goImplementation": [
         "internal/gitstate/commit_policy.go",
         "internal/workflow/commit_preparation.go",
         "internal/workflow/commit_provider.go",
-        "internal/gitstate/commit_provider.go"
+        "internal/gitstate/commit_provider.go",
+        "internal/config/commit_policy.go",
+        "internal/config/domains.go",
+        "internal/tasks/commit_policy.go"
       ],
-      "issue": 260,
+      "issue": 452,
       "kind": "runtime",
       "path": "runtime/commit_policy.py",
-      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
+      "scope": "Whole policy precedence and validation across saved scopes, skill and invocation settings, provider controls, standalone pinned assignment capture, handoff, freshness and reuse, plus managed native policy guidance and deterministic rules.",
       "source_sha256": "3bc18bcc5b1f3483d92f44b03a857d83bd9bb23d3b1b41d6cf5b83d3bee459d6",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "validate",
         "provider",

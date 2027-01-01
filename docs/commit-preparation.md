@@ -209,6 +209,17 @@ for invocation-local JSON. An explicit positive `--max-length` overrides
 
 ## Standalone commit policy
 
+Inspect the effective policy with
+`dk-workflows commit policy show --repository "$repo"`. The result includes
+the selected value, source and file when applicable. Use `--scope user`
+or `--scope repo` to inspect only the saved policy in that domain.
+The effective view applies user, upstream, then repository settings.
+At each level the skill setting replaces the whole saved policy.
+Invocation options supplied with `--options FILE` take precedence.
+A null override selects built-in behavior and retains its source.
+Recapture older advisory specs whose source was recorded as a file path
+instead of a scope.
+
 Use these offline commands to pass a policy assignment to a native agent
 and check the returned guidance. Store the JSON in a private directory
 outside the checkout. Set `repo` to the canonical host/owner/repository
