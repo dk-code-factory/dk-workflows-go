@@ -750,7 +750,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
+		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "alternatives-decision", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
@@ -844,6 +844,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return readErr
 				}
 				switch sub {
+				case "alternatives-decision":
+					u, e := url.Parse(value.String(store.Subject["pr"]))
+					if e != nil || u.Host == "" {
+						return errors.New("PR required for decision draft")
+					}
+					result, err = alternatives.DraftDecision(ctx, store, loader, *upstream, request, github.CLI{Host: u.Host, Directory: *directory})
 				case "prose":
 					result, err = store.ProseHandoff(ctx, request, *taskKey, *taskHead)
 				case "prepare":
@@ -1086,7 +1092,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|alternatives-decision|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

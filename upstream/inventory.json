@@ -7,16 +7,20 @@
     {
       "acceptanceTests": [
         "internal/alternatives.TestImpactPlan",
-        "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence"
+        "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence",
+        "internal/alternatives.TestDecisionDraft",
+        "internal/alternatives.TestReconcileRejection"
       ],
       "goImplementation": [
         "internal/alternatives/scoring.go",
-        "internal/alternatives/impact.go"
+        "internal/alternatives/impact.go",
+        "internal/alternatives/decision.go",
+        "internal/alternatives/rejection.go"
       ],
-      "issue": 257,
+      "issue": 516,
       "kind": "runtime",
       "path": "runtime/alternatives.py",
-      "scope": "Rubrics, evidence, comparison arithmetic, selection and stage report validation. Legacy impact checks bind exact selections, scoring, PR metadata and alignment. Publication and document rendering remain.",
+      "scope": "Rubrics, comparison arithmetic, selection and report validation. Impact checks bind selections, scoring, PR metadata and alignment. Reconciles submitted rejections and renders bounded decisions. Governing body recovery remains.",
       "source_sha256": "0e81ce54be15af58c7308a4887f51141d6976215ef5c9100cf9455d49e74dfed",
       "status": "partial",
       "symbols": [
@@ -2421,16 +2425,18 @@
     {
       "acceptanceTests": [
         "internal/alternatives.TestManagedWholeProblem",
-        "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence"
+        "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence",
+        "internal/alternatives.TestDecisionDraft"
       ],
       "goImplementation": [
         "internal/alternatives/controller.go",
-        "internal/workflow/develop.go"
+        "internal/workflow/develop.go",
+        "internal/alternatives/decision.go"
       ],
-      "issue": 257,
+      "issue": 516,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
-      "scope": "Managed issue alternatives retain scoped choices and proof across restart. PR stage commands verify initial, legacy and impact evidence. Publication remains separate.",
+      "scope": "Managed issue choices, initial and impact evidence, explicit requests, verified rejection reconciliation and bounded read-only decision drafts. Standalone issue evaluation and governing body recovery remain.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
       "status": "partial",
       "symbols": [

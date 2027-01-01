@@ -584,3 +584,17 @@ review is still present and captures its journal and governing evidence.
 It checks them again during recovery and completion. A dismissed review,
 the original rejected head or a different checkout blocks this handoff.
 The task still needs its own ordinary review results.
+
+### Drafting a whole-problem decision
+
+Run `task alternatives-decision --repository "$repo" --pr "$pr" --input draft.json`.
+Pass the exact PR text as `body` and the accepted `comparison` and
+`selection` task keys from the plan's references. To reuse a selection
+after a nonmaterial change, include the `impact` key. This checks the live
+PR and requires its current body.
+
+The command returns a proposed body. It recalculates scores under the
+original rubric and includes the reasons for accepting or rejecting each
+option. Only the Alternatives decisions subsection under the configured
+heading changes. An existing Architecture decisions heading is preserved.
+The command cannot authorize or submit an edit.

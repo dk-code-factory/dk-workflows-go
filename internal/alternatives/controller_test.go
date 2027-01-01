@@ -269,6 +269,11 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 			t.Fatal(plan, err)
 		}
 		if legacyOwner == reviewOwner {
+			refs := value.Obj(plan["references"])
+			draft, err := DraftDecision(ctx, s, config.Loader{Locations: loc}, "", value.Map{"comparison": refs["comparison"], "selection": refs["selection"], "body": "Summary"}, nil)
+			if err != nil || !strings.Contains(value.String(draft["body"]), "## Decisions\n\n### Alternatives decisions") {
+				t.Fatal(draft, err)
+			}
 			admitRevision("3")
 		}
 		if legacyOwner == fixOwner {
