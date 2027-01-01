@@ -2281,15 +2281,17 @@
     {
       "acceptanceTests": [
         "internal/config.TestAllBundledSchemasAndDefaults",
-        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
+        "internal/tasks.TestResolvedSkillPlan"
       ],
       "goImplementation": [
-        "internal/config"
+        "internal/config",
+        "internal/tasks/reviewer_plan.go"
       ],
-      "issue": 255,
+      "issue": 614,
       "kind": "runtime",
       "path": "runtime/skill_config.py",
-      "scope": "Bundled schemas/defaults and scoped read precedence, domains and compatibility. Full managed definitions/admission remain.",
+      "scope": "Bundled settings, inherited call options, scoped provenance and live workflow-bound grouped reviewer plans with stable occurrence indices. Recursive skill preflight remains.",
       "source_sha256": "03cc7d28f86a3360636725a2768ba844a67258346741d175783e50eaf4fb23da",
       "status": "partial",
       "symbols": [
@@ -2697,15 +2699,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
+        "internal/tasks.TestResolvedSkillPlan"
       ],
       "goImplementation": [
-        "internal/config/config.go"
+        "internal/config/config.go",
+        "internal/tasks/reviewer_plan.go"
       ],
-      "issue": 255,
+      "issue": 614,
       "kind": "entrypoint",
       "path": "scripts/config.py",
-      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
+      "scope": "Scoped configuration reads, explicit skill options and resolved plans with live owner controls. Workflow-level inspection and recursive preflight remain.",
       "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
       "status": "partial",
       "symbols": [

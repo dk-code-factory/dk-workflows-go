@@ -10,6 +10,7 @@ import (
 const reviewerRunner = "dk-workflows:dk-pr-reviewers-run"
 
 type taskPlan struct {
+	configuration  config.Effective
 	settings       value.Map
 	parent         value.Map
 	simplification bool
@@ -33,7 +34,7 @@ func composeReviewers(loader config.Loader, repo, upstream string, settings, pol
 func resolveTaskPlan(loader config.Loader, repo, upstream, skill, kind string, options value.Map, workflow any) (taskPlan, error) {
 	if workflow == nil {
 		resolved, err := loader.Effective(skill, repo, upstream, options)
-		return taskPlan{settings: resolved.Options}, err
+		return taskPlan{settings: resolved.Options, configuration: resolved}, err
 	}
 	selector := value.Obj(workflow)
 	owner := value.String(selector["skill"])
@@ -87,9 +88,70 @@ func resolveTaskPlan(loader config.Loader, repo, upstream, skill, kind string, o
 	for _, k := range []string{"limits", "permissions"} {
 		settings[k] = parent.Options[k]
 	}
-	return taskPlan{settings: settings, parent: assignment, simplification: policy["enabled"] == true}, nil
+	return taskPlan{settings: settings, configuration: runner, parent: assignment, simplification: policy["enabled"] == true}, nil
 }
 
 func composedRunner(owner, kind, skill string) bool {
 	return (owner == reviewOwner || owner == fixOwner) && kind == "tasks" && skill == reviewerRunner
+}
+
+// SkillPlan preserves grouping and occurrence-local options. Applying the
+// inherited call options again would mislabel their original source.
+func SkillPlan(loader config.Loader, repo, upstream, skill, kind string, opts value.Map, workflow any, resolved bool) (value.Map, error) {
+	if kind != "tasks" && kind != "finalizers" && kind != "reviewers" {
+		return nil, errors.New("expected tasks, finalizers or reviewers")
+	}
+	selection, err := resolveTaskPlan(loader, repo, upstream, config.CanonicalSkill(skill), kind, opts, workflow)
+	if err != nil {
+		return nil, err
+	}
+	result := value.Obj(value.Clone(selection.configuration))
+	if selection.parent != nil {
+		result["workflow_assignment"] = selection.parent
+		result["workflow_limits"] = selection.settings["limits"]
+		result["workflow_permissions"] = selection.settings["permissions"]
+		value.Obj(result["options"])["reviewers"] = selection.settings["reviewers"]
+	}
+	raw, ok := selection.settings[kind]
+	if !ok {
+		raw = []any{}
+	}
+	groups, err := config.Groups(raw)
+	if err != nil {
+		return nil, err
+	}
+	calls, err := flatCalls(raw)
+	if err != nil {
+		return nil, err
+	}
+	original, expanded := []any{}, []any{}
+	index := 0
+	for _, group := range groups {
+		original = append(original, calls[index:index+len(group)])
+		entries := []any{}
+		for _, local := range group {
+			if resolved {
+				call, err := loader.TaskCall(calls[index], repo, upstream)
+				if err != nil {
+					return nil, err
+				}
+				entry := value.Map{"index": index, "invocation": call, "configuration": nil}
+				if local.Skill != "" {
+					settings, err := loader.Effective(local.Skill, repo, upstream, local.Options)
+					if err != nil {
+						return nil, err
+					}
+					entry["configuration"] = value.Clone(settings)
+				}
+				entries = append(entries, entry)
+			}
+			index++
+		}
+		expanded = append(expanded, entries)
+	}
+	result["groups"] = original
+	if resolved {
+		result["resolved_groups"] = expanded
+	}
+	return result, nil
 }

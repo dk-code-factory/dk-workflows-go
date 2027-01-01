@@ -24,3 +24,22 @@ func TestBehaviorCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillPlanCommand(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	for _, action := range []string{"skill-show", "skill-plan"} {
+		args := []string{"config", action, "--skill", "dk-workflows:dk-pr-fix", "--directory", t.TempDir()}
+		if action == "skill-plan" {
+			args = append(args, "--kind", "finalizers", "--resolved")
+		}
+		var out bytes.Buffer
+		if err := command(t.Context(), args, &out, io.Discard, loc); err != nil {
+			t.Fatal(err)
+		}
+		report, err := value.Object(out.Bytes())
+		if err != nil || report["options"] == nil || (action == "skill-plan") != (len(value.List(report["resolved_groups"])) > 0) {
+			t.Fatal(err, report)
+		}
+	}
+}
