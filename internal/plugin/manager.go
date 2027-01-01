@@ -583,6 +583,10 @@ func (m *Manager) loop() {
 				}
 			}
 		}
+		// Wait reads run.json without the manager lock. Once it sees a
+		// terminal state, Resume must not find the old active owner.
+		// Match the manager-before-job lock order used by Cancel and Resume.
+		m.mu.Lock()
 		j.mu.Lock()
 		if canRun {
 			j.r.Result, j.r.State = result, "succeeded"
@@ -604,7 +608,6 @@ func (m *Manager) loop() {
 		_ = m.save(j)
 		j.mu.Unlock()
 		j.cancel()
-		m.mu.Lock()
 		delete(m.active, j.r.ID)
 		j.unlock()
 		m.mu.Unlock()

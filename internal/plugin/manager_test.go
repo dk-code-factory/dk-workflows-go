@@ -837,3 +837,57 @@ func TestNaturalConfigurationAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalSaveSerializesOwnerRetirement(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
+		close(started)
+		select {
+		case <-finish:
+			return nil, errors.New("publication uncertain")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	row, err := m.Start(t.Context(), inputFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("owner did not start")
+	}
+	id := value.String(row["id"])
+	observed := make(chan bool, 1)
+	m.mu.Lock()
+	j := m.active[id]
+	cancel := j.cancel
+	// Probe the exact interval after run.json is saved and before the
+	// worker releases ownership, without racing a timer against the writer.
+	j.cancel = func() {
+		cancel()
+		acquired := m.mu.TryLock()
+		if acquired {
+			m.mu.Unlock()
+		}
+		observed <- acquired
+	}
+	m.mu.Unlock()
+	close(finish)
+	select {
+	case acquired := <-observed:
+		if acquired {
+			t.Fatal("Resume could return the stale active failure")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("owner did not retire")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active[id] != nil {
+		t.Fatal("terminal owner still active")
+	}
+}
