@@ -116,9 +116,13 @@ func validateDecisionEntries(entries []any, sources value.Map) error {
 // Language review may reword choices but cannot change their scope or sources.
 func (r *Runtime) decisionPass(ctx context.Context, child Request) (Outcome, error) {
 	child.prDecisionReview = true
-	out, err := r.Engine.execute(ctx, child, []string{prDecisionSkill})
+	return r.verifiedReadOnlyPass(ctx, child, prDecisionSkill, "decisions", "open_questions", "changed")
+}
+
+func (r *Runtime) verifiedReadOnlyPass(ctx context.Context, child Request, parent string, fields ...string) (Outcome, error) {
+	out, err := r.Engine.execute(ctx, child, []string{parent})
 	if err != nil || !outcomeSatisfied(out) {
-		return out, errors.Join(err, errors.New("PR decision assessment incomplete"))
+		return out, errors.Join(err, errors.New("read-only assessment incomplete"))
 	}
 	if sdk, ok := r.Engine.Worker.(*SDKWorker); ok && r.Engine.Lifecycle == nil {
 		out.NativeEvidence, err = sdk.retainedEvidence(ctx, child, out)
@@ -137,9 +141,9 @@ func (r *Runtime) decisionPass(ctx context.Context, child Request) (Outcome, err
 	if err := child.Validate(original); err != nil {
 		return out, err
 	}
-	for _, key := range []string{"decisions", "open_questions", "changed", "evidence", "findings", "complete"} {
+	for _, key := range append(fields, "evidence", "findings", "complete") {
 		if !value.Equal(original[key], out.Report[key]) {
-			return out, errors.New("PR decision report differs from original native evidence")
+			return out, errors.New("read-only assessment differs from original native evidence")
 		}
 	}
 	return out, nil

@@ -3300,16 +3300,19 @@
         "internal/workflow.TestApproverDiscovery",
         "internal/workflow.TestApproverOverride",
         "internal/github.TestRequestedReviewersPages",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestManagedApprovers"
       ],
       "defaults": "codex/skills/dk-pr-approvers/config.json",
       "goImplementation": [
         "internal/workflow/approvers.go",
         "internal/github/approvers.go",
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/workflow/handlers.go",
+        "internal/workflow/pr_decisions.go"
       ],
-      "issue": 261,
-      "scope": "Exact publisher overrides, paginated discovery, target ownership, path history and guarded review requests. Custom behavior requires a native handoff.",
+      "issue": 597,
+      "scope": "Exact publisher overrides and paginated target discovery. Managed custom roles and instructions select eligible recipients with retained receipt verification and live evidence rechecks. Fix publisher integration remains.",
       "skill": "dk-workflows:dk-pr-approvers",
       "source_sha256": "14c4191a8384e1c5d8ccaa425a8f1e733ac9303039cdc3f092569d784843338e",
       "status": "partial"

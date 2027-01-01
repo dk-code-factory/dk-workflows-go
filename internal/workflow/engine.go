@@ -458,6 +458,8 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			// The action journal owns send-once admission and recovery. Reentry
 			// must observe that journal, never return cached current readiness.
 			liveKind = "suggestion"
+		case approverSkill:
+			liveKind = "approvers"
 		case "dk-workflows:dk-ci-approve":
 			liveKind = "fork-ci"
 		}
