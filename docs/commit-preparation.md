@@ -281,3 +281,10 @@ cycle can commit them. The normal validation, commit policy and publication
 permissions still apply. A completed pass references the resulting commit
 and the original verification and push evidence. The direct task interface
 continues to require an existing output commit.
+
+After a later fix, the controller reads the last accepted finalizer from
+workflow history and verifies both native receipts. An unchanged assignment,
+base, target, file selection, setup and reference inputs permit a delta from
+the previous output commit. Changed governing inputs require a full pass.
+A damaged prior result blocks continuation. Keep reference contents and
+availability in the selected inputs so changes invalidate a limited review.
