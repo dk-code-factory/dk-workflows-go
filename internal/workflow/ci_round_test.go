@@ -74,7 +74,7 @@ func TestDevelopmentCIRoundRechecksAttemptAtSourceEffect(t *testing.T) {
 	attempt, pending := 1, false
 	x.ci = func(head string) ([]any, []any, []any) { return fixtureRound(head, attempt, pending) }
 	x.f.nativeCall = func(_ context.Context, id string, _ agents.Request) error {
-		if strings.Contains(id, "/pr-iteration/") {
+		if id == x.f.id+"/pr-iteration/own_pr/0" {
 			attempt, pending = 2, true
 		}
 		return nil
@@ -238,7 +238,7 @@ func TestDevelopmentCIRoundTerminalReadStopsHeldEffectAfterRestoration(t *testin
 		return fixtureRound(head, 1, false)
 	}
 	x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
-		if !strings.Contains(id, "/pr-iteration/") {
+		if id != x.f.id+"/pr-iteration/own_pr/0" {
 			return nil
 		}
 		for _, tool := range native.Agent.Tools {

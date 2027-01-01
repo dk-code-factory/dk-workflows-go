@@ -325,6 +325,8 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			inputs := value.Obj(payload["inputs"])
 			report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"issue:7"}}
 			switch {
+			case strings.HasSuffix(assignment, "/decisions-requirements/reconcile") || strings.HasSuffix(assignment, "/decisions-selection/reconcile"):
+				report["decisions"], report["open_questions"] = []any{}, []any{}
 			case payload["role"] == "repository-decision-plan-areas":
 				report["areas"] = []any{}
 				report["summary"] = "Inspected the pinned fixture inventory."

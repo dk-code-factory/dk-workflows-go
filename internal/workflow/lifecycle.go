@@ -175,7 +175,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		return nil, err
 	}
 	tools = append(tools, integrationTools(request)...)
-	if r.Validation != nil {
+	if r.Validation != nil && !request.prDecisionReview {
 		validation, effects, err := r.validationToolsForOperation(ctx, request, selectedOperation)
 		if err != nil {
 			return nil, err

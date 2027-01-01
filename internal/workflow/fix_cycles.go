@@ -553,6 +553,15 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 		}
 		request.commitImplementation = native
 	} else {
+		if r.Engine.fixDecisions != nil {
+			owner := request
+			owner.ID = id
+			checked, checkErr := r.Engine.fixDecisions(ctx, owner, nil)
+			if checkErr != nil {
+				return checkErr
+			}
+			ctx = context.WithValue(ctx, decisionHandoffKey{}, decisionHandoff{assignment: request.Invocation.Instructions, evidence: checked.reconciledDecisions})
+		}
 		out, err := r.Engine.execute(ctx, child, nil)
 		if err != nil || !outcomeSatisfied(out) || fixConcerns(out) || len(value.List(out.Report["findings"])) > 0 || len(out.NativeEvidence) == 0 {
 			return errors.Join(err, errors.New("focused managed finding repair incomplete"))

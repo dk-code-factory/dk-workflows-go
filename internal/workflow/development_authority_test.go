@@ -75,7 +75,7 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 			}
 			worker.AssignmentReader = func(name string) (agents.Tool, error) { return AssignmentReader(f.runtime, name) }
 			worker.ToolsContext = func(ctx context.Context, r Request) ([]agents.Tool, error) {
-				return runtime.RepositoryToolsContext(ctx, true, r)
+				return runtime.RepositoryToolsContext(ctx, r.Role == "implementation", r)
 			}
 			worker.OnPrepared = func(r Request, _ agents.AgentConfig, _ string) error {
 				if r.ID == leaf {
@@ -89,6 +89,9 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 					return agents.Response{}, e
 				}
 				report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"offline-source"}, "summary": "bounded semantic result"}
+				if strings.HasSuffix(value.String(payload["assignment"]), "/decisions-requirements/reconcile") {
+					report["decisions"], report["open_questions"] = []any{}, []any{}
+				}
 				switch payload["role"] {
 				case "repository-decision-plan-areas":
 					report["areas"] = []any{}
@@ -118,6 +121,16 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 			})
 			runtime.Engine = &Engine{Config: loader, Repository: runtime.Repository, Worker: worker}
 			runtime.DecisionWorker = &DecisionInvestigator{Base: worker, Locations: f.loc, Directory: f.dir, API: f.api(), Start: tasks.StartOptions{Run: root, Cycle: root}}
+			baseAPI := runtime.API
+			runtime.API = issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+				switch {
+				case strings.Contains(path, "/comments?") || strings.Contains(path, "/reviews?"):
+					return []any{}, nil
+				case path == "graphql" && strings.Contains(value.String(body["query"]), "reviewThreads"):
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": runtime.PR, "headRefOid": f.tip, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+				}
+				return baseAPI.Call(ctx, method, path, body)
+			})
 			runtime.Bind()
 			run := func(path, probe string) (Outcome, error) {
 				fix := repairPlan(root, []any{value.Map{"instructions": "Perform bounded parser implementation analysis", "role": "implementation", "required": true}}).Invocation

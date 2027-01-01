@@ -66,7 +66,7 @@ func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 				}
 				observed := make(chan observation, 1)
 				x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
-					if !strings.Contains(id, "/pr-iteration/own_pr/") {
+					if !strings.Contains(id, "/pr-iteration/own_pr/") || strings.HasSuffix(id, "/reconcile") {
 						return nil
 					}
 					if strings.HasSuffix(id, "/0") {
@@ -235,7 +235,7 @@ func TestDevelopmentHeldCapabilityKeepsLiveAuthority(t *testing.T) {
 				}
 			}
 			x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
-				if !strings.Contains(id, "/pr-iteration/own_pr/") {
+				if !strings.Contains(id, "/pr-iteration/own_pr/") || strings.HasSuffix(id, "/reconcile") {
 					return nil
 				}
 				if strings.HasSuffix(id, "/0") {
