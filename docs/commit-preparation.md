@@ -31,6 +31,7 @@ dk-workflows commit changes --directory .
 dk-workflows commit series --directory . --target origin/main --head HEAD
 ```
 
+Both commands accept `--checkout` as an alias for `--directory`.
 The first command captures status, staged and unstaged patches, untracked
 paths and disabled clean filters twice. It rejects conflicts and moving
 inputs. It supports an unborn branch. The second command resolves both
