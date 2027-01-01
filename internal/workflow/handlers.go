@@ -435,15 +435,39 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	if e != nil {
 		return Outcome{}, e
 	}
-	pin, e := r.ObserveBoundary(ctx, "ci", request)
+	return r.pollCI(ctx, request, round, "", nil)
+}
+
+// WaitCI observes only. It never schedules repair or requests a rerun.
+func (r *Runtime) WaitCI(ctx context.Context, head, rerun string, options value.Map, retry bool, progress func(value.Map)) (value.Map, error) {
+	if !publicationSHA.MatchString(head) {
+		return nil, errors.New("CI wait requires a full lowercase head SHA")
+	}
+	request := Request{ID: "ci-wait", policyRoot: "ci-wait", Inputs: value.Map{"head": head, "retry_denied": retry}, Invocation: config.Invocation{Skill: "dk-workflows:dk-ci", Options: options}}
+	out, err := r.pollCI(ctx, request, false, rerun, progress)
+	report := value.Obj(out.Report["ci"])
+	if report == nil {
+		report = out.Report
+	}
+	if report["result"] == "known_flakes" {
+		err = nil
+	}
+	return report, err
+}
+
+func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun string, progress func(value.Map)) (Outcome, error) {
+	pin, e := ci.ReadMetadata(r.Locations, r.Directory, r.Repository, r.PR, value.Bool(request.Inputs["retry_denied"]), func() (github.LifecyclePin, error) {
+		return r.ObserveBoundary(ctx, "ci", request)
+	})
 	if e != nil {
 		return Outcome{}, e
 	}
 	p := pin.Pull
 	if expected := value.String(request.Inputs["head"]); expected != "" && expected != p.Head {
-		return Outcome{}, errors.New("PR head changed before CI observation")
+		return Outcome{ID: request.ID, Report: value.Map{"result": "head_changed", "head": expected, "actual_head": p.Head, "checks": []any{}}}, errors.New("PR head changed before CI observation")
 	}
-	o, waitOptions, e := r.openCIObservation(request, p)
+	o, waitOptions, e := r.openCIObservation(request, p, rerun)
+	waitOptions.Progress = progress
 	if e != nil {
 		return Outcome{}, e
 	}
@@ -468,6 +492,9 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	}, waitOptions)
 	if e != nil {
 		return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(result, value.Map{"complete": false, "lifecycle": github.LifecycleDisposition(e)})}, e
+	}
+	if progress != nil && (result["result"] == "success" || result["result"] == "failure") {
+		progress(value.Map{"phase": "terminal", "head": p.Head, "raw_result": result["result"], "check_count": len(value.List(result["checks"])), "elapsed_seconds": value.Obj(result["observation"])["elapsed_seconds"]})
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {

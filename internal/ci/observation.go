@@ -129,6 +129,8 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		}
 	}
 	var rerun any
+	var runID string
+	var newAttempt int
 	if options.Rerun != "" {
 		operation, e := options.Journal.Load(options.Rerun)
 		if e != nil {
@@ -142,6 +144,12 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		if operation["status"] != "verified" || request["kind"] != "ci-rerun" || request["target"] != identity || receipt["head"] != head || approved["head"] != head || !ok || !oldOK || attempt != old+1 || scalar(receipt["run_id"]) != scalar(approved["run_id"]) || scalar(receipt["run_id"]) == "" {
 			return nil, errors.New("CI window requires a verified new-head rerun receipt")
 		}
+		runID = scalar(receipt["run_id"])
+		newAttempt = int(attempt)
+		run, err := strconv.Atoi(runID)
+		if err != nil || run < 1 || strconv.Itoa(run) != runID || newAttempt < 2 || float64(newAttempt) != attempt {
+			return nil, errors.New("invalid CI rerun identity")
+		}
 		rerun = value.MustDigest(value.Map{"pr": identity, "head": head, "run_id": scalar(receipt["run_id"]), "attempt": receipt["attempt"]})
 	}
 	var selected value.Map
@@ -151,6 +159,10 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 			selected, selectedIndex = m, i
 		}
 	}
+	if selected["permission_denied"] != nil && !options.RetryDenied {
+		return nil, errors.New("CI access was denied, repair access and explicitly retry denied observation")
+	}
+	var inherited value.Map
 	if rerun != nil && selected != nil && !value.Equal(selected["rerun"], rerun) {
 		for _, w := range windows {
 			m := value.Obj(w)
@@ -158,6 +170,7 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 				return nil, errors.New("CI rerun receipt already observed; cannot reset deadline")
 			}
 		}
+		inherited = selected
 		selected = nil
 	}
 	clock := options.Clock
@@ -170,6 +183,24 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		}
 		now := float64(clock().UnixNano()) / 1e9
 		selected = value.Map{"pr": identity, "head": head, "rerun": rerun, "started": now, "deadline": now + options.Timeout.Seconds(), "window_seconds": options.Timeout.Seconds(), "extension_seconds": options.Extension.Seconds(), "extensions": 0, "attempts": nil, "events": []any{}}
+		if rerun != nil {
+			round := value.Map{"version": 2, "attempts": value.Map{}, "required": value.Map{}}
+			if inherited["round"] != nil {
+				round = value.Clone(inherited["round"]).(value.Map)
+				if value.Equal(round["version"], 1) {
+					if err := upgradeRoundKeys(round, value.Obj(inherited["last_result"])); err != nil {
+						return nil, err
+					}
+				}
+			}
+			attempts := value.Obj(round["attempts"])
+			if value.Int(attempts[runID]) >= newAttempt {
+				return nil, errors.New("CI rerun attempt already observed")
+			}
+			attempts[runID] = newAttempt
+			round["terminal"], round["repair_allowed"], round["successful"] = false, false, false
+			selected["round"] = round
+		}
 	} else {
 		if selectedIndex < len(history) {
 			history = append(history[:selectedIndex], history[selectedIndex+1:]...)
@@ -179,9 +210,6 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		if selected["pr"] != identity {
 			return nil, errors.New("CI observation PR identity changed")
 		}
-	}
-	if selected["permission_denied"] != nil && !options.RetryDenied {
-		return nil, errors.New("CI access was denied; repair access and explicitly retry denied observation")
 	}
 	if options.RetryDenied {
 		delete(selected, "permission_denied")
@@ -213,6 +241,9 @@ func (o *Observation) Close() {
 	}
 }
 func (o *Observation) Denied() error {
+	if o.unlock == nil {
+		return errors.New("CI observation is closed")
+	}
 	o.Current["permission_denied"] = value.Map{"at": float64(o.clock().UnixNano()) / 1e9, "reason": "native GitHub access denied"}
 	return storage.Write(o.Path, o.State)
 }

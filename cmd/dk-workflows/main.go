@@ -100,6 +100,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		sub = args[0]
 		args = args[1:]
 	}
+	if op == "ci" && sub == "wait" {
+		return waitCommand(ctx, args, out, diagnostics, loc)
+	}
 	flags := flag.NewFlagSet(op, flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	repo := flags.String("repository", "", "canonical HOST/OWNER/REPO or preference remote:/path: identity")
@@ -1110,7 +1113,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		if sub != "evaluate" {
-			return errors.New("ci requires bridge, snapshot or evaluate")
+			return errors.New("ci requires wait, bridge, snapshot or evaluate")
 		}
 		input, e := read(*inputPath)
 		if e != nil {

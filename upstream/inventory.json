@@ -1057,18 +1057,25 @@
     },
     {
       "acceptanceTests": [
-        "internal/ci.TestRoundWaitsForAllChecksAndRetainsAttemptsAcrossRestart"
+        "internal/ci.TestRoundWaitsForAllChecksAndRetainsAttemptsAcrossRestart",
+        "internal/ci.TestObservationMetadata",
+        "internal/ci.TestObservationRerunWindow",
+        "internal/workflow.TestDeniedCIObservation",
+        "internal/ci.TestCorruptDeadlineAndDeniedAccessPreserved",
+        "internal/ci.TestObservationRevisitsMoveWindowsOutOfHistory"
       ],
       "goImplementation": [
         "internal/ci/observation.go",
-        "internal/ci/round.go"
+        "internal/ci/round.go",
+        "internal/ci/metadata.go",
+        "internal/workflow/ci_round.go"
       ],
-      "issue": 263,
+      "issue": 408,
       "kind": "runtime",
       "path": "runtime/shared/ci_observation.py",
-      "scope": "Existing observation paths, history, exclusive observer ownership, verified rerun allowance and monotonic development round/check/attempt ownership.",
+      "scope": "Canonical numeric and URL identity binding, exclusive observation, explicit denied-access retries and retained per-head history. Only verified new rerun receipts create another window, with sibling obligations and attempt floors preserved.",
       "source_sha256": "12e26b9c8487564d618b332f29787111592c8306bf61d88d8b81f9480fc4efca",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "root",
         "bind_url",

@@ -65,6 +65,9 @@ func TestNativeReadRetry(t *testing.T) {
 			default:
 				_, err = c.Call(t.Context(), row.method, row.path, row.body)
 			}
+			if errors.Is(err, ErrAccessDenied) != (row.name == "auth") {
+				t.Fatal("unexpected denial classification", err)
+			}
 			if errors.Is(err, ErrNotFound) != (row.name == "missing") {
 				t.Fatal("unexpected not-found classification", err)
 			}

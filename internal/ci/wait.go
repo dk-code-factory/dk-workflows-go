@@ -3,8 +3,10 @@ package ci
 import (
 	"context"
 	"errors"
+	"os"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -42,11 +44,16 @@ func Wait(ctx context.Context, observation *Observation, snapshot Snapshot, opti
 	if sleep == nil {
 		sleep = pause
 	}
+	var last string
+	var lastElapsed float64
 	for {
 		if e := ctx.Err(); e != nil {
 			return nil, e
 		}
 		result, e := snapshot(ctx)
+		if errors.Is(e, github.ErrAccessDenied) || errors.Is(e, os.ErrPermission) {
+			return nil, errors.Join(e, observation.Denied())
+		}
 		if e != nil {
 			return nil, e
 		}
@@ -74,6 +81,10 @@ func Wait(ctx context.Context, observation *Observation, snapshot Snapshot, opti
 			}
 			result["pending_checks"] = pending
 			return result, nil
+		}
+		if options.Progress != nil && (state != last || elapsed-lastElapsed >= 60) {
+			options.Progress(value.Map{"result": state, "head": observation.Head, "elapsed_seconds": elapsed, "check_count": len(value.List(result["checks"]))})
+			last, lastElapsed = state, elapsed
 		}
 		delay := interval
 		if max := time.Duration(remaining * float64(time.Second)); delay > max {
