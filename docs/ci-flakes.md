@@ -158,8 +158,14 @@ dk-workflows ci wait --pr "$url" --head "$sha" --retry-denied
 Use the full lowercase commit SHA. Numeric PRs use the explicit repository,
 then `GH_REPO` or the checkout origin. GitHub metadata must confirm the same
 PR. Number and URL forms share a private lock and observation history.
-Progress goes to stderr and the report goes to stdout. This command only
-observes. A classified exception or known flake grants no merge permission.
+Progress is JSON on stderr. The final observation is JSON on stdout.
+Exit 0 indicates an accepted observation. A standalone success with skipped
+checks carries `ready: false`. Managed readiness still requires passing checks. Exit 1 indicates a terminal
+result such as failure, timeout, absent checks or a changed head. Exit 2
+indicates a command error, such as an invalid SHA or an unavailable
+observation. In that case there is no final stdout result. Read the JSON
+error on stderr. The global `--diagnostics-json` flag selects the standard
+diagnostic format instead. This command only observes. A classified exception or known flake grants no merge permission.
 
 After a denied read, restore access before using `--retry-denied`. Retrying
 keeps the original deadline. To observe a newly verified attempt, pass

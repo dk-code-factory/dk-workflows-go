@@ -450,6 +450,8 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	return r.pollCI(ctx, request, round, "", nil)
 }
 
+var errSkippedCI = errors.New("CI readiness requires successful current checks; skipped checks lack required-check disposition")
+
 // WaitCI observes only. It never schedules repair or requests a rerun.
 func (r *Runtime) WaitCI(ctx context.Context, head, rerun string, options value.Map, retry bool, progress func(value.Map)) (value.Map, error) {
 	return r.WaitCIWithFlakes(ctx, head, rerun, options, nil, retry, progress)
@@ -468,6 +470,11 @@ func (r *Runtime) WaitCIWithFlakes(ctx context.Context, head, rerun string, opti
 	report := value.Obj(out.Report["ci"])
 	if report == nil {
 		report = out.Report
+	}
+	if errors.Is(err, errSkippedCI) && report["result"] == "success" {
+		// Standalone observation accepts skipped checks but grants no readiness.
+		report["ready"] = false
+		err = nil
 	}
 	if report["result"] == "known_flakes" {
 		err = nil
@@ -560,7 +567,7 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 	// check cannot stand in for a successful required check at admission.
 	for _, raw := range value.List(decision["checks"]) {
 		if value.Obj(raw)["bucket"] != "pass" {
-			return Outcome{ID: request.ID, Report: decision}, errors.New("CI readiness requires successful current checks; skipped checks lack required-check disposition")
+			return Outcome{ID: request.ID, Report: decision}, errSkippedCI
 		}
 	}
 	return complete(request, value.Map{"ci": decision}), nil

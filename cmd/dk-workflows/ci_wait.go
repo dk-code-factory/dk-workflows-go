@@ -49,7 +49,7 @@ func observationSubject(ctx context.Context, dir, repo, pr, upstream, ghRepo, ho
 
 func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
 	flags := flag.NewFlagSet("ci wait", flag.ContinueOnError)
-	flags.SetOutput(diagnostics)
+	flags.SetOutput(io.Discard)
 	dir := flags.String("directory", ".", "checkout directory")
 	var repo string
 	flags.StringVar(&repo, "repo", "", "owner/repository or host/owner/repository")
@@ -68,6 +68,11 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 		overrides[name] = flags.Int(name, 0, key)
 	}
 	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			flags.SetOutput(out)
+			flags.Usage()
+			return nil
+		}
 		return err
 	}
 	if flags.NArg() != 0 || *head == "" || *pr == "" {
@@ -97,10 +102,39 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 		ctx = ci.WithoutDiscovery(ctx)
 	}
 	report, err := r.WaitCIWithFlakes(ctx, *head, *rerun, settings, flakes, *retry, func(event value.Map) { _ = progress.Encode(event) })
-	if report != nil {
-		if writeErr := emit(out, report); writeErr != nil {
-			return writeErr
+	if err != nil {
+		switch report["result"] {
+		case "failure", "timeout", "no_checks", "head_changed":
+		default:
+			return err
 		}
 	}
-	return err
+	if writeErr := emit(out, report); writeErr != nil {
+		return writeErr
+	}
+	if err != nil {
+		return &waitTerminalError{err}
+	}
+	return nil
+}
+
+// A terminal observation has already been emitted on stdout. Invalid input
+// and failed reads have no decision, and use the helper error exit status.
+type waitTerminalError struct{ error }
+
+func (e *waitTerminalError) Unwrap() error { return e.error }
+
+func isCIWait(args []string) bool {
+	return len(args) >= 2 && args[0] == "ci" && args[1] == "wait"
+}
+
+func cliExitCode(args []string, err error) int {
+	if err == nil {
+		return 0
+	}
+	var terminal *waitTerminalError
+	if isCIWait(args) && !errors.As(err, &terminal) {
+		return 2
+	}
+	return 1
 }

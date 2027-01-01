@@ -56,7 +56,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if e := runCLI(ctx, args, os.Stdout, os.Stderr, storage.Default(), structured); e != nil {
-		os.Exit(1)
+		os.Exit(cliExitCode(args, e))
 	}
 }
 func runCLI(ctx context.Context, args []string, out, stderr io.Writer, loc storage.Locations, structured bool) error {
@@ -73,6 +73,10 @@ func runCLI(ctx context.Context, args []string, out, stderr io.Writer, loc stora
 		_ = emit(stderr, diagnostics.Preparation(err, args))
 	case structured || len(args) >= 2 && args[0] == "task" && (args[1] == "next-actions" || args[1] == "spending"):
 		_ = emit(stderr, diagnostics.CLI(err, args))
+	case isCIWait(args):
+		if cliExitCode(args, err) == 2 {
+			_ = json.NewEncoder(stderr).Encode(value.Map{"result": "error", "message": err.Error()})
+		}
 	default:
 		fmt.Fprintln(stderr, err)
 	}
