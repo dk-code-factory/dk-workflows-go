@@ -111,7 +111,10 @@ func replacementMatches(path string, original, d, a value.Map) bool {
 	if value.Equal(a["existing_reply"], value.Obj(original["receipt"])["id"]) || a["replaces"] != path || a["reply_disposition"] != d["disposition_id"] || d["decision"] != "replacement_required" || !value.Text(a["authorization"]) || value.Obj(a["publication_authority"]) == nil || a["head"] != value.Obj(value.Obj(d["snapshot"])["pr"])["headRefOid"] {
 		return false
 	}
-	for _, k := range []string{"kind", "pr", "source", "parent", "actor"} {
+	if !value.Equal(a["parent"], prior["parent"]) && !(prior["kind"] == "reply-comment" && a["parent"] == nil && value.Equal(prior["parent"], value.Obj(prior["source"])["id"])) {
+		return false
+	}
+	for _, k := range []string{"kind", "pr", "source", "actor"} {
 		if !value.Equal(a[k], prior[k]) {
 			return false
 		}
@@ -148,4 +151,85 @@ func (j Journal) linkReplacement(ctx context.Context, a value.Map, path string) 
 	}
 	d["replacement_operation"] = path
 	return storage.Write(originalPath, original)
+}
+
+// ManagedReplyRecovery checks historical effects for the same structured
+// source before a fresh proof could create another send allowance. Only a
+// disposition for this answer settles it. No replacement is sent here.
+func (j Journal) ManagedReplyRecovery(ctx context.Context, approved value.Map) (value.Map, error) {
+	if j.ReviewAPI == nil || value.Obj(approved["feedback_proof"]) == nil || value.Obj(approved["source"]) == nil || !value.Text(approved["pr"]) || approved["kind"] != "reply-inline" && approved["kind"] != "reply-comment" {
+		return nil, errors.New("managed reply and live evidence required")
+	}
+	ops, err := j.Operations(value.String(approved["pr"]))
+	if err != nil {
+		return nil, err
+	}
+	var settled value.Map
+	var visible []any
+	missing := map[int]bool{}
+	disposedID := 0
+	for _, op := range ops {
+		prior := value.Obj(value.Obj(op["request"])["approved"])
+		if prior["feedback_proof"] == nil || prior["kind"] != approved["kind"] || prior["replaces"] != nil {
+			continue
+		}
+		source, current := value.Obj(prior["source"]), value.Obj(approved["source"])
+		if source["kind"] != current["kind"] || !value.Equal(source["id"], current["id"]) {
+			continue
+		}
+		if !value.Equal(source, current) {
+			return nil, errors.New("feedback source attribution changed")
+		}
+		if op["status"] == "pending" {
+			return nil, errors.New("reconcile pending feedback reply first")
+		}
+		if op["status"] != "verified" {
+			continue
+		}
+		if !value.Equal(prior["parent"], approved["parent"]) {
+			return nil, errors.New("feedback routing parent changed")
+		}
+		path := value.String(op["operation"])
+		if lastReplyDecision(op) != nil {
+			recovery, err := j.ReviewRecovery(ctx, path, "reconcile-reply", nil)
+			if err != nil {
+				return nil, err
+			}
+			d := value.Obj(recovery["disposition"])
+			if !value.Equal(prior["feedback_proof"], approved["feedback_proof"]) || prior["body"] != approved["body"] {
+				return nil, errors.New("reply disposition belongs to a different assessment, reassess before publication")
+			}
+			if settled != nil {
+				return nil, errors.New("ambiguous managed reply dispositions")
+			}
+			disposedID = value.Int(value.Obj(op["receipt"])["id"])
+			settled = value.Map{"operation": path, "status": "reconciled", "decision": d["decision"], "disposition_id": d["disposition_id"], "replacement_operation": d["replacement_operation"]}
+			continue
+		}
+		if visible == nil {
+			visible, err = (GitHubPublisher{API: j.ReviewAPI}).replies(ctx, approved)
+			if err != nil {
+				return nil, err
+			}
+		}
+		present := false
+		for _, raw := range visible {
+			row := value.Obj(raw)
+			if value.Equal(row["id"], value.Obj(op["receipt"])["id"]) && row["body"] == prior["body"] && matchesPublicationActor(prior, value.Obj(row["user"])) {
+				present = true
+				break
+			}
+		}
+		if !present {
+			missing[value.Int(value.Obj(op["receipt"])["id"])] = true
+		}
+	}
+	// Metadata refresh can bind more than one historical proof to a single send.
+	if disposedID > 0 {
+		delete(missing, disposedID)
+	}
+	if len(missing) > 0 {
+		return nil, errors.New("verified feedback reply changed or is unavailable, inspect and dispose the original operation before continuing")
+	}
+	return settled, nil
 }

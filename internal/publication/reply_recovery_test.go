@@ -112,6 +112,9 @@ func TestReplyRecovery(t *testing.T) {
 				a["parent"] = 10
 				src["thread_id"] = "T"
 			}
+			if kind == "reply-comment" {
+				a["parent"] = 10
+			}
 			prepare := func(raw value.Map) (string, error) {
 				expected, approved, err := p.Prepare(ctx, raw)
 				if err != nil {
@@ -141,7 +144,13 @@ func TestReplyRecovery(t *testing.T) {
 			if _, err = recover("dispose", d); err == nil {
 				t.Fatal("replaced present answer")
 			}
+			if settled, err := j.ManagedReplyRecovery(ctx, a); err != nil || settled != nil {
+				t.Fatal(settled, err)
+			}
 			value.Obj(rows[1])["body"] = "edited"
+			if _, err := j.ManagedReplyRecovery(ctx, value.Merge(a, value.Map{"feedback_proof": value.Map{"id": "changed"}})); err == nil {
+				t.Fatal("new proof bypassed edited reply")
+			}
 			if _, err = recover("dispose", d); err == nil {
 				t.Fatal("accepted stale inspection")
 			}
@@ -160,6 +169,12 @@ func TestReplyRecovery(t *testing.T) {
 			}
 			if _, err = recover("reconcile", nil); err != nil {
 				t.Fatal(err)
+			}
+			if settled, err := j.ManagedReplyRecovery(ctx, a); err != nil || settled["decision"] != "no_replacement" || settled["operation"] != path || settled["receipt"] != nil {
+				t.Fatal(settled, err)
+			}
+			if _, err := j.ManagedReplyRecovery(ctx, value.Merge(a, value.Map{"body": "different"})); err == nil {
+				t.Fatal("disposed another answer")
 			}
 			rows = rows[:1]
 			if _, err = recover("reconcile", nil); err == nil {
@@ -185,6 +200,12 @@ func TestReplyRecovery(t *testing.T) {
 				t.Fatal("missing separate authorization")
 			}
 			replacement["authorization"] = "publish a fresh answer"
+			if kind == "reply-comment" {
+				delete(replacement, "parent")
+			}
+			if _, err := j.ManagedReplyRecovery(ctx, a); err == nil {
+				t.Fatal("accepted absent linked operation")
+			}
 			next, err := prepare(replacement)
 			if err != nil {
 				t.Fatal(err)
@@ -204,7 +225,13 @@ func TestReplyRecovery(t *testing.T) {
 					t.Fatal("historical answer resolved thread")
 				}
 			}
+			if settled, err := j.ManagedReplyRecovery(ctx, a); err != nil || settled["replacement_operation"] != next || settled["decision"] != "replacement_required" {
+				t.Fatal(settled, err)
+			}
 			value.Obj(rows[1])["body"] = "changed again"
+			if _, err := j.ManagedReplyRecovery(ctx, a); err == nil {
+				t.Fatal("stale linked replacement")
+			}
 			if _, err = recover("reconcile", nil); err == nil {
 				t.Fatal("replacement no longer present")
 			}

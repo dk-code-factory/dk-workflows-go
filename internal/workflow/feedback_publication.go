@@ -31,7 +31,7 @@ func (r *Runtime) publishedFeedbackIDs() (map[string]bool, error) {
 	ids := map[string]bool{}
 	for _, operation := range operations {
 		approved := value.Obj(value.Obj(operation["request"])["approved"])
-		if operation["status"] != "verified" || approved["feedback_proof"] == nil || approved["kind"] != "reply-inline" && approved["kind"] != "reply-comment" {
+		if operation["status"] != "verified" || (approved["feedback_proof"] == nil && approved["replaces"] == nil) || approved["kind"] != "reply-inline" && approved["kind"] != "reply-comment" {
 			continue
 		}
 		id := value.Int(value.Obj(operation["receipt"])["id"])
@@ -61,7 +61,7 @@ func (r *Runtime) excludePendingFeedback(ctx context.Context, conversation value
 	}
 	for _, operation := range operations {
 		a := value.Obj(value.Obj(operation["request"])["approved"])
-		if operation["status"] != "pending" || a["feedback_proof"] == nil || a["kind"] != "reply-inline" && a["kind"] != "reply-comment" {
+		if operation["status"] != "pending" || (a["feedback_proof"] == nil && a["replaces"] == nil) || a["kind"] != "reply-inline" && a["kind"] != "reply-comment" {
 			continue
 		}
 		location := "comments"
@@ -323,6 +323,17 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 		}
 		seen[identity], seen[key] = true, true
 		approved := value.Map{"kind": item["kind"], "pr": r.PR, "head": pin.Pull.Head, "parent": item["parent"], "body": answer["body"], "source": answer["source"], "path": item["path"], "feedback_proof": answer["proof"], "feedback_identity": identity}
+		settled, err := journal.ManagedReplyRecovery(ctx, approved)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if settled != nil {
+			if err = r.validateSemanticProof(ctx, value.Obj(answer["proof"])); err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+			results = append(results, settled)
+			continue
+		}
 		result, err := dispatch(approved)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
