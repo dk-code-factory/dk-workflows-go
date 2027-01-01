@@ -48,24 +48,10 @@ func RemoteIdentity(remote string) (string, error) {
 // RepositoryContext reuses the same identities as the saved configuration. A PR
 // URL wins over origin; an explicit contradictory repository is an error.
 func RepositoryContext(ctx context.Context, directory, repository, pr, upstream string) (string, string, error) {
-	if pr != "" {
-		u, err := url.Parse(pr)
-		if err != nil {
-			return "", "", err
-		}
-		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if len(parts) != 4 {
-			return "", "", errors.New("canonical PR URL required")
-		}
-		inferred := strings.ToLower(u.Host + "/" + parts[0] + "/" + parts[1])
-		subject, err := tasks.Identity(inferred, pr)
-		if err != nil {
-			return "", "", err
-		}
-		if repository != "" && strings.ToLower(strings.TrimPrefix(repository, "remote:")) != inferred {
-			return "", "", errors.New("explicit repository disagrees with PR URL")
-		}
-		repository = subject["repository"].(string)
+	var err error
+	repository, err = PRRepository(repository, pr)
+	if err != nil {
+		return "", "", err
 	}
 	if repository == "" {
 		if remote, err := tasks.Git(ctx, directory, "remote", "get-url", "origin"); err == nil {
@@ -92,4 +78,28 @@ func RepositoryContext(ctx context.Context, directory, repository, pr, upstream 
 		}
 	}
 	return repository, upstream, ctx.Err()
+}
+
+// PRRepository resolves an explicit subject without consulting ambient remotes.
+func PRRepository(repository, pr string) (string, error) {
+	if pr != "" {
+		u, err := url.Parse(pr)
+		if err != nil {
+			return "", err
+		}
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) != 4 {
+			return "", errors.New("canonical PR URL required")
+		}
+		inferred := strings.ToLower(u.Host + "/" + parts[0] + "/" + parts[1])
+		subject, err := tasks.Identity(inferred, pr)
+		if err != nil {
+			return "", err
+		}
+		if repository != "" && strings.ToLower(strings.TrimPrefix(repository, "remote:")) != inferred {
+			return "", errors.New("explicit repository disagrees with PR URL")
+		}
+		repository = subject["repository"].(string)
+	}
+	return repository, nil
 }

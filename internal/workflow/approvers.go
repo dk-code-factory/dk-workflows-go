@@ -62,3 +62,27 @@ func (r *Runtime) verifySelection(ctx context.Context, approved, options value.M
 	}
 	return nil
 }
+
+// ApproverHandoff resolves the publisher policy without checking out a
+// repository or contacting GitHub. Only live discovery can verify recipients.
+func (r *Runtime) ApproverHandoff(head string, options value.Map) (value.Map, error) {
+	subject, err := tasks.Identity(r.Repository, r.PR)
+	if err != nil || !publicationSHA.MatchString(head) {
+		return nil, errors.New("canonical PR and full captured head required")
+	}
+	repo := value.String(subject["repository"])
+	settings, err := r.Engine.Config.Effective(publishSkill, repo, r.Engine.Upstream, options)
+	if err != nil {
+		return nil, err
+	}
+	behavior, err := r.Engine.Config.InspectBehavior("dk-workflows:dk-pr-approvers", "default", repo, r.Engine.Upstream, nil, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	selection := settings.Options["review_requests"]
+	action, source := "discover", "automatic"
+	if selection != nil {
+		action, source = "return", "override"
+	}
+	return value.Map{"behavior": behavior, "pr": subject["pr"], "head": head, "action": action, "source": source, "selection": selection, "sources": settings.Sources, "provenance": settings.Provenance["review_requests"]}, nil
+}

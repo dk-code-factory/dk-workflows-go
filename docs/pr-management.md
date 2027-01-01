@@ -13,6 +13,12 @@ the lifecycle of both branches.
 
 ## Review requests
 
+Use `dk-workflows pr approver-handoff --pr URL --head SHA` to inspect
+the publisher selection and role instructions offline. Specify an optional
+`--upstream` or `--publisher-options FILE`. A null selection requires discovery.
+An explicit empty list suppresses review requests. This handoff provides no
+authority to publish.
+
 Run `dk-workflows pr approvers --pr URL --head SHA --directory CHECKOUT` privately.
 Use the full published head and a checkout containing the target revision.
 Pass publisher invocation options with `--options FILE`. A configured
