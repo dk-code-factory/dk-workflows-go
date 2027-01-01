@@ -54,6 +54,7 @@ func taskDescriptorFields(item value.Map) error {
 		"alternatives":          {"skill", "stage", "dependencies", "options", "upstream", "reassessment"},
 		"architecture":          {"skill", "stage", "dependencies", "options", "upstream", "reassessment"},
 		"task":                  {},
+		"invocation":            {"selection", "task", "index", "process", "upstream"},
 		"assessed-alternatives": {"skill", "stage", "decision", "dependencies", "options", "policy_options", "alternatives_options", "upstream", "answer"},
 		"hook":                  {"run", "cycle", "phase", "index", "process", "upstream"},
 		"finalizer":             {"run", "process", "finalizer", "index", "upstream"},
@@ -147,6 +148,12 @@ func processDefinition(loader config.Loader, repo string, item, d value.Map) (va
 		name = "pr-fix"
 	}
 	selector := value.Map{"kind": kind, "process": name, "task": nil, "index": item["index"], "phase": item["phase"], "upstream": item["upstream"], "sources": []any{}}
+	if kind == "invocation" {
+		if !value.Text(item["process"]) || !slices.Contains([]string{"task", "reviewer", "coordinator"}, value.String(item["selection"])) {
+			return nil, errors.New("named process and invocation kind required")
+		}
+		selector["kind"], selector["task"] = item["selection"], item["task"]
+	}
 	process, defaults, err := loader.TaskProcess(selector, repo)
 	if err != nil {
 		return nil, err
@@ -192,7 +199,11 @@ func processDefinition(loader config.Loader, repo string, item, d value.Map) (va
 	if identity != runner {
 		return nil, errors.New("task definition does not match selected runner")
 	}
-	call = narrowTaskCall(call, "default")
+	role := "default"
+	if selector["kind"] == "task" && selector["task"] == "verify_findings" {
+		role = "finding-verification"
+	}
+	call = narrowTaskCall(call, role)
 	options := value.Map{"invocation": call, "execution": d["options"], "process_limits": process["limits"], "process_permissions": process["permissions"]}
 	if options["process_limits"] == nil {
 		options["process_limits"], _ = processLimits()
@@ -221,7 +232,7 @@ func processDefinition(loader config.Loader, repo string, item, d value.Map) (va
 		if !value.Text(d["assigned_instructions"]) && !value.Text(call["instructions"]) {
 			d["assigned_instructions"] = "Execute the configured hook skill and return original evidence and explicit completion."
 		}
-	} else {
+	} else if kind == "finalizer" {
 		occurrence := value.Map{"run": item["run"], "skill": identity}
 		if call["skill"] == nil {
 			occurrence["index"] = selector["index"]
@@ -241,10 +252,23 @@ func processDefinition(loader config.Loader, repo string, item, d value.Map) (va
 		}
 		d["responsibility"] = "finalizer:" + value.MustDigest(occurrence)
 		options["finalization"] = value.Merge(occurrence, value.Map{"plan": process["finalizers"]})
+	} else {
+		if selector["kind"] == "task" {
+			options["configured_task"] = item["task"]
+			if _, ok := d["responsibility"]; !ok {
+				d["responsibility"] = item["task"]
+				if role == "finding-verification" {
+					d["responsibility"] = role
+				}
+			}
+		}
+		if selector["kind"] == "reviewer" || role == "finding-verification" {
+			delete(options, "process_permissions")
+		}
 	}
 	d["options"] = options
 	mergeTaskInstructions(d, call)
-	occurrenceBehavior(d, call, "default", item["upstream"])
+	occurrenceBehavior(d, call, role, item["upstream"])
 	fields := value.Map{"configuration": selector}
 	if binding != nil {
 		fields["skill_options_configuration"] = binding

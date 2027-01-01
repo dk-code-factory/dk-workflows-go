@@ -798,3 +798,30 @@ layer. For example, `config show --repository github.com/o/r --scope repo
 --section rules --section drafting` excludes user and upstream settings.
 The default scope is `effective`. A missing scoped completion prompt still
 returns the bundled default.
+
+### Previewing a task without claiming it
+
+Use `task finalizer-plan --repository github.com/o/r --process pr-fix` to
+inspect ordered groups and the files that contributed settings. Each group
+contains calls that can run together. Positions count individual calls across
+all groups, starting at zero.
+
+Use `task spec --pr https://github.com/o/r/pull/1 --definition task.json`
+to resolve a single definition. The file contains the inner `definition` from
+a preparation item. The resulting JSON can be passed to `task capture --spec`.
+Inspection reads resources and validates configuration without starting a run.
+The following variants take the same PR and definition flags.
+
+- `task skill-spec --skill dk-workflows:dk-pr-reviewers-run --kind reviewers --index 0`
+  selects a skill-owned call. Use `--options FILE` and `--workflow FILE` for
+  local options and the owning workflow. Skill finalizers require `--run`.
+- `task invocation-spec --process pr-fix --kind task --task read_feedback`
+  selects a named assignment. Omit the kind for the coordinator or use
+  `--kind reviewer --index 0` for a reviewer.
+- `task hook-spec --phase before_cycle --index 0 --run R --cycle C`
+  binds the current hook list to its retained cycle.
+- `task finalizer-spec --index 0 --run R` binds one occurrence. A unique
+  `--finalizer plugin:skill` can replace the index.
+
+Hooks and finalizers default to `pr-fix`. Use `--process` to change the
+process and `--upstream` to specify an inherited repository.

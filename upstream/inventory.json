@@ -2846,19 +2846,31 @@
     {
       "acceptanceTests": [
         "internal/tasks.TestSavedTaskResume",
-        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling",
+        "internal/tasks.TestInspectSpec",
+        "internal/tasks.TestTaskOccurrenceRecovery",
+        "internal/tasks.TestTaskInterruptedHookReconciliation",
+        "internal/tasks.TestBatchStatus",
+        "internal/tasks.TestNextActionsProjection",
+        "internal/tasks.TestTaskProgressAndResult",
+        "internal/tasks.TestTaskReassessmentBudgetAndReplay"
       ],
       "goImplementation": [
         "internal/tasks/definitions.go",
         "internal/tasks/results.go",
-        "internal/tasks/allowance.go"
+        "internal/tasks/allowance.go",
+        "internal/tasks/spec.go",
+        "internal/tasks/occurrences.go",
+        "internal/tasks/next_actions.go",
+        "internal/tasks/batch_status.go",
+        "internal/tasks/reassessment.go"
       ],
-      "issue": 256,
+      "issue": 648,
       "kind": "entrypoint",
       "path": "scripts/dk.py",
-      "scope": "Task preparation, finish, recovery, continuation, reassessment, inspection and progress via Go CLI. Other command families tracked separately.",
+      "scope": "Go task CLI supports definition and live invocation previews, grouped finalizers, preparation, claims, native evidence, recording, finish, recovery, hook reconciliation, continuation, reassessment, status, invalidation, next actions and retained result inspection.",
       "source_sha256": "90fdac2bc060b4c1678714bbe2e4114621d957f3f4494e966d3cb1c6f9dff716",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]
