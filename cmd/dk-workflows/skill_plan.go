@@ -16,20 +16,30 @@ import (
 func skillCommand(ctx context.Context, action string, args []string, out, log io.Writer, loc storage.Locations) error {
 	f := flag.NewFlagSet("config "+action, flag.ContinueOnError)
 	f.SetOutput(log)
-	skill := f.String("skill", "", "fully qualified skill")
-	options := f.String("options", "", "invocation-local options JSON")
+	var skill, options, process string
+	var expanded bool
+	if action == "show" {
+		f.BoolVar(&expanded, "expanded", false, "include built-in process defaults")
+	} else if action == "preflight" {
+		f.StringVar(&process, "process", "", "named process")
+	} else {
+		f.StringVar(&skill, "skill", "", "fully qualified skill")
+		f.StringVar(&options, "options", "", "invocation-local options JSON")
+	}
 	dir := f.String("directory", ".", "checkout directory")
 	repo := f.String("repository", "", "repository identity")
 	parent := f.String("upstream", "", "upstream repository")
 	pr := f.String("pr", "", "PR URL")
 	var workflow, kind, stage, available, capabilities, native string
 	var resolved bool
-	if action == "skill-preflight" {
-		f.StringVar(&stage, "stage", "", "alternatives, review or finalizers")
+	if action == "skill-preflight" || action == "preflight" {
+		if action == "skill-preflight" {
+			f.StringVar(&stage, "stage", "", "alternatives, review or finalizers")
+			f.StringVar(&workflow, "workflow", "", "owning workflow selector JSON")
+		}
 		f.StringVar(&available, "available", "", "available skill names JSON array")
 		f.StringVar(&capabilities, "capabilities", "", "host capabilities JSON")
 		f.StringVar(&native, "native-reviews", "", "native review contracts JSON")
-		f.StringVar(&workflow, "workflow", "", "owning workflow selector JSON")
 	}
 	if action == "skill-plan" {
 		f.StringVar(&kind, "kind", "", "tasks, finalizers or reviewers")
@@ -39,10 +49,10 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || *skill == "" {
+	if f.NArg() != 0 || action != "show" && action != "preflight" && skill == "" {
 		return errors.New("skill inspection requires --skill and no positional arguments")
 	}
-	opts, err := read(*options)
+	opts, err := read(options)
 	if err != nil {
 		return err
 	}
@@ -51,8 +61,15 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 		return err
 	}
 	loader := config.Loader{Locations: loc}
+	if action == "show" {
+		result, err := loader.WorkflowSettings(repository, upstream, expanded)
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
+	}
 	if action == "skill-show" {
-		settings, err := loader.Effective(*skill, repository, upstream, opts)
+		settings, err := loader.Effective(skill, repository, upstream, opts)
 		if err != nil {
 			return err
 		}
@@ -65,9 +82,9 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 			return err
 		}
 	}
-	if action == "skill-preflight" {
+	if action == "skill-preflight" || action == "preflight" {
 		if available == "" {
-			return errors.New("skill preflight requires --available")
+			return errors.New("preflight requires --available")
 		}
 		raw, _, err := storage.ReadRegular(available, 8<<20)
 		if err != nil {
@@ -77,7 +94,16 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 		if err != nil {
 			return err
 		}
-		calls, err := tasks.SkillCalls(loader, repository, upstream, *skill, stage, opts, selector)
+		var calls []any
+		if action == "preflight" {
+			result, loadErr := loader.WorkflowSettings(repository, upstream, true)
+			if loadErr != nil {
+				return loadErr
+			}
+			calls, err = tasks.ProcessCalls(value.Obj(result["settings"]), process)
+		} else {
+			calls, err = tasks.SkillCalls(loader, repository, upstream, skill, stage, opts, selector)
+		}
 		if err != nil {
 			return err
 		}
@@ -96,7 +122,7 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 		}
 		return emit(out, report)
 	}
-	report, err := tasks.SkillPlan(loader, repository, upstream, *skill, kind, opts, selector, resolved)
+	report, err := tasks.SkillPlan(loader, repository, upstream, skill, kind, opts, selector, resolved)
 	if err != nil {
 		return err
 	}

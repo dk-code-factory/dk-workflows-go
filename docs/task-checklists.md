@@ -767,3 +767,18 @@ standalone runner has the key `dk-workflows:dk-pr-reviewers-run/reviewers/0/0`.
 The optional stage selects `alternatives`, `review` or `finalizers` within
 the PR workflows. Omitting it visits all stages. Inspect `ready` and the
 reported gaps before scheduling work.
+
+## Named processes
+
+`config show --repository "$repo"` returns the saved workflow settings and
+their source paths. Add `--expanded` to include default processes and resolve
+owner permissions, limits, finalizers and account choices. Expansion rejects
+unknown routes and processes without a coordinator. Sparse settings may
+depend on a coordinator supplied by another scope.
+
+`config preflight --repository "$repo" --process pr-fix --available skills.json`
+checks the named coordinator, task purposes, grouped finalizers, hooks and
+nested reviewers. Omit `--process` to check all configured processes.
+The optional capability and native review files use the same format as
+skill preflight. A named task location looks like
+`/processes/pr-fix/tasks/read_feedback`.

@@ -141,3 +141,37 @@ func TestSkillCallRecursion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProcessCalls(t *testing.T) {
+	t.Parallel()
+	ctx, s, _, _ := taskDefinitionFixture(t)
+	loader := ctx.Value(taskPolicyKey{}).(taskPolicy).loader
+	result, err := loader.WorkflowSettings(value.String(s.Subject["repository"]), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := value.Obj(result["settings"])
+	row := value.Map{"coordinator": "example:main", "tasks": value.Map{"inspect": "example:inspect"}, "finalizers": []any{[]any{"example:a", "example:b"}}, "hooks": value.Map{"before_cycle": []any{"example:before"}, "after_cycle": []any{"example:after"}}}
+	value.Obj(settings["processes"])["custom"] = row
+	defaults := value.Obj(settings["skill_defaults"])
+	defaults["example:inspect"] = value.Map{"options": value.Map{"reviewers": []any{"example:review"}}}
+	calls, err := ProcessCalls(settings, "custom")
+	if err != nil || len(calls) != 7 {
+		t.Fatal(calls, err)
+	}
+	for i, want := range []string{"coordinator", "tasks/inspect", "tasks/inspect/options/reviewers/0", "finalizers/0/0", "finalizers/0/1", "hooks/before_cycle/0", "hooks/after_cycle/0"} {
+		if value.Obj(calls[i])["location"] != "/processes/custom/"+want {
+			t.Fatal(calls[i])
+		}
+	}
+	if _, err := ProcessCalls(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProcessCalls(settings, "missing"); err == nil {
+		t.Fatal("missing process")
+	}
+	defaults["example:review"] = defaults["example:inspect"]
+	if _, err := ProcessCalls(settings, "custom"); err == nil {
+		t.Fatal("recursive reviewer")
+	}
+}

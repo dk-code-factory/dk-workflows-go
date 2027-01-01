@@ -313,17 +313,27 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
+        "internal/config.TestWorkflowSettings",
+        "internal/config.TestDomainBatchSparseWorkflowHistory",
+        "internal/tasks.TestProcessCalls",
+        "internal/tasks.TestTaskProcessSelection",
+        "internal/tasks.TestTaskOccurrenceRecovery",
+        "internal/tasks.TestHookPhaseRecovery"
       ],
       "goImplementation": [
-        "internal/config/config.go"
+        "internal/config/config.go",
+        "internal/config/workflow_settings.go",
+        "internal/config/task_process.go",
+        "internal/tasks/process_preflight.go",
+        "internal/tasks/occurrences.go"
       ],
-      "issue": 255,
+      "issue": 618,
       "kind": "runtime",
       "path": "runtime/config.py",
-      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
+      "scope": "Sparse and expanded workflow settings, owner-derived compatibility defaults and route checks, process capability preflight, managed coordinator, task, completion, grouped finalizer and hook selection and recovery.",
       "source_sha256": "cafd5745c595955dfbd31a37576419ae8efb9667c988e8016e156789247151d7",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "finalizer_groups",
         "validate",
@@ -2711,17 +2721,21 @@
         "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
         "internal/tasks.TestResolvedSkillPlan",
         "internal/tasks.TestSkillCalls",
-        "internal/tasks.TestSkillCallRecursion"
+        "internal/tasks.TestSkillCallRecursion",
+        "internal/config.TestWorkflowSettings",
+        "internal/tasks.TestProcessCalls"
       ],
       "goImplementation": [
         "internal/config/config.go",
         "internal/tasks/reviewer_plan.go",
-        "internal/tasks/skill_preflight.go"
+        "internal/tasks/skill_preflight.go",
+        "internal/config/workflow_settings.go",
+        "internal/tasks/process_preflight.go"
       ],
-      "issue": 616,
+      "issue": 618,
       "kind": "entrypoint",
       "path": "scripts/config.py",
-      "scope": "Skill and behavior inspection, live resolved plans, scoped configuration reads and recursive skill preflight. Workflow-level inspection and process preflight remain.",
+      "scope": "Workflow, skill, plan and behavior inspection, recursive skill and named process preflight, scoped approval-based configuration changes. Selected settings sections remain.",
       "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
       "status": "partial",
       "symbols": [
