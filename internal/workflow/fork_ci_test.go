@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "noop", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "noop", "late-author", "late-description", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -64,7 +64,10 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					return value.Map{"id": 8}, nil
 				case path == "repos/o/r/pulls/1":
 					result := pull()
-					if mode == "description" && reviewed > 0 {
+					if mode == "late-author" && listings >= 2 {
+						result["user"] = value.Map{"id": 8}
+					}
+					if mode == "description" && reviewed > 0 || mode == "late-description" && listings >= 2 {
 						result["body"] = "Changed review requirements"
 					}
 					return result, nil
@@ -81,7 +84,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					if mode == "lost-listing" && sends > 0 {
 						return nil, errors.New("listing unavailable")
 					}
-					if mode == "noop" || mode == "late-gate" && listings == 1 {
+					if mode == "noop" || mode == "late-author" || mode == "late-description" || mode == "late-gate" && listings == 1 {
 						return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
 					}
 					return value.Map{"total_count": 1, "workflow_runs": []any{run()}}, nil
@@ -186,7 +189,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 						t.Fatal(handoff, e)
 					}
 				}
-				for _, override := range []value.Map{{"analysis_only": true}, {"base": strings.Repeat("d", 40)}, {"review_options": value.Map{"permissions": value.Map{"approve_fork_ci": false}}}} {
+				for _, override := range []value.Map{{"evidence": false}, {"evidence": " "}, {"analysis_only": true}, {"base": strings.Repeat("d", 40)}, {"review_options": value.Map{"permissions": value.Map{"approve_fork_ci": false}}}} {
 					if _, err := r.ForkHandoff(ctx, "bridge", value.Merge(bound, override)); err == nil {
 						t.Fatal(override)
 					}
@@ -221,7 +224,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					return
 				}
 			}
-			if mode == "late-gate" && (listings != 2 || sends != 0 || err == nil) {
+			if (mode == "late-gate" || mode == "late-author" || mode == "late-description") && (listings != 2 || sends != 0 || err == nil) {
 				t.Fatal(listings, sends, err)
 			}
 			if mode == "clean" {

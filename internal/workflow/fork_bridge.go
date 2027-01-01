@@ -31,6 +31,9 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 	if scope, ok := bound["upstream"]; ok && scope != r.Engine.Upstream {
 		return nil, errors.New("review scope changed")
 	}
+	if ref, ok := bound["evidence"]; ok && !value.Text(ref) {
+		return nil, errors.New("fork bridge evidence requires an incoming review reference")
+	}
 	options := value.Obj(bound["review_options"])
 	if _, ok := bound["review_options"]; ok && options == nil {
 		return nil, errors.New("review options must be an object")
@@ -97,6 +100,10 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 		}
 		result["action"] = "review"
 		result["skill"] = incomingOwner
+		result["reason"] = "current native incoming review required"
+		if bound["evidence"] != nil {
+			result["reason"] = "resume the original incoming review to revalidate retained evidence"
+		}
 		result["review_options"] = value.Merge(value.Map{}, options)
 		if action == "snapshot" {
 			evidence, e := r.beginIncomingReview(ctx, Request{ID: "fork-snapshot", Invocation: config.Invocation{Skill: incomingOwner, Required: true, Options: options}, Inputs: value.Map{}})

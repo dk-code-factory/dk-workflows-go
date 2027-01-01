@@ -14,11 +14,12 @@ import (
 
 func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"success", "new-base", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment", "moved-source", "post-deployment"} {
+	for _, mode := range []string{"success", "late-author", "new-base", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment", "moved-source", "post-deployment"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			p := github.Pull{Host: "github.com", Repository: "o/r", URL: "https://github.com/o/r/pull/1", Number: 1, AuthorID: 7, Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseTip: strings.Repeat("b", 40), HeadRef: "topic", BaseRef: "main", HeadRepository: "guest/r", State: "open"}
+			author := 7
 			sends, jobs, attempt := 0, 0, 1
 			status, conclusion := "completed", "action_required"
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
@@ -39,7 +40,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 					if mode == "changed-head" {
 						head = strings.Repeat("c", 40)
 					}
-					return value.Map{"number": 1, "html_url": p.URL, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"sha": p.Base, "ref": p.BaseRef, "repo": base}}, nil
+					return value.Map{"number": 1, "html_url": p.URL, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": author}, "head": value.Map{"sha": head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"sha": p.Base, "ref": p.BaseRef, "repo": base}}, nil
 				case strings.Contains(path, "/git/ref/heads/"):
 					head := p.Head
 					if strings.HasSuffix(path, "/main") {
@@ -52,6 +53,9 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 					}
 					return []any{assoc}, nil
 				case path == "repos/o/r/actions/runs/42":
+					if mode == "late-author" {
+						author = 8
+					}
 					associations := []any{assoc}
 					if mode == "moved-source" {
 						associations = []any{}
@@ -118,7 +122,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 				t.Fatal("guard did not block", mode, result)
 			}
 			want := 1
-			if mode == "permission" || mode == "changed-head" || mode == "deployment" {
+			if mode == "permission" || mode == "late-author" || mode == "changed-head" || mode == "deployment" {
 				want = 0
 			}
 			if sends != want {

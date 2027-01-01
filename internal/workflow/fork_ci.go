@@ -163,6 +163,9 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 		if err := pin.Check(current, true, true, true); err != nil {
 			return "", err
 		}
+		if current.Pull.AuthorID != p.AuthorID {
+			return "", errors.New("PR author changed since incoming review")
+		}
 		head, err := tasks.Git(ctx, r.Directory, "rev-parse", "HEAD")
 		if err != nil || strings.TrimSpace(string(head)) != p.Head {
 			return "", errors.New("incoming review checkout must match the reviewed PR head")
@@ -318,6 +321,11 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	remaining, err := github.ForkGates(ctx, r.API, p)
 	if err != nil || len(remaining) != 0 {
 		return blocked("", errors.Join(err, errors.New("fork execution gates remain or cannot be observed")))
+	}
+	// Enumeration can span several pages. Recheck review inputs even
+	// when no gate needed a dispatch.
+	if err := ready(ctx); err != nil {
+		return blocked("", err)
 	}
 	sort.Slice(completed, func(i, j int) bool {
 		return value.String(value.Obj(completed[i])["operation"]) < value.String(value.Obj(completed[j])["operation"])
