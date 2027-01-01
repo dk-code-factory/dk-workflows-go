@@ -80,3 +80,48 @@ func TestDecisionHandoffIsolation(t *testing.T) {
 		t.Fatal("mutated sibling or parent")
 	}
 }
+
+func TestCoordinatorDecisionOrder(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []string{"requirements", "selection", "none"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			e := &Engine{Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Repository: "github.com/o/r", Handlers: map[string]Handler{}}
+			var order []string
+			e.fixDecisions = func(ctx context.Context, req Request, comparison *Outcome) (Outcome, error) {
+				phase := "requirements"
+				if comparison != nil {
+					phase = "selection"
+					if comparison.Report["choice"] != "A" {
+						return Outcome{}, fmt.Errorf("missing choice")
+					}
+				}
+				order = append(order, phase)
+				if stop == phase {
+					return Outcome{State: "blocked"}, errDecisionQuestions
+				}
+				return Outcome{Complete: true, reconciledDecisions: value.Map{"phase": phase}}, nil
+			}
+			e.Handlers[issueProvider] = func(ctx context.Context, r Request) (Outcome, error) {
+				if value.Obj(bindDecisionHandoff(ctx, r).Inputs[decisionHandoffField])["phase"] != "requirements" {
+					return Outcome{}, fmt.Errorf("missing requirements")
+				}
+				order = append(order, "comparison")
+				return complete(r, value.Map{"choice": "A"}), nil
+			}
+			e.Worker = workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+				if value.Obj(r.Inputs[decisionHandoffField])["phase"] != "selection" {
+					return Outcome{}, fmt.Errorf("missing reconciled choice")
+				}
+				order = append(order, r.ID)
+				return complete(r, value.Map{}), nil
+			})
+			req := Request{ID: "fix", Invocation: config.Invocation{Skill: fixOwner, Options: value.Map{"tasks": []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}, "simplification": value.Map{"enabled": false}, "finalizers": []any{}}}}
+			out, err := e.Execute(t.Context(), req)
+			want := map[string]string{"requirements": "requirements", "selection": "requirements,comparison,selection", "none": "requirements,comparison,selection,fix/1"}[stop]
+			if strings.Join(order, ",") != want || (err == nil) != (stop == "none") || out.Complete != (stop == "none") {
+				t.Fatal(order, err, out)
+			}
+		})
+	}
+}

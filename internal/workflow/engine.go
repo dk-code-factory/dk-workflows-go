@@ -39,6 +39,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	compareBeforeFix                 bool
 	flakeOptions                     value.Map
 	incomingResults                  []Outcome
 	assessedCheck                    func(context.Context) error
@@ -168,6 +169,7 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	fixDecisions     func(context.Context, Request, *Outcome) (Outcome, error)
 	serviceDelivery  func(context.Context, Request, Outcome) (Outcome, error)
 	Finalize         Handler
 	FixPlan          func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
@@ -1129,6 +1131,14 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	if request.Invocation.Skill == fixOwner && e.fixDecisions != nil {
+		entry, err := e.fixDecisions(ctx, request, nil)
+		if err != nil {
+			return entry, err
+		}
+		ctx = advanceDecisions(ctx, []Outcome{entry})
+		request.compareBeforeFix = len(prefix) > 0
+	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
 	started.missing = append(started.missing, ordinaryMissing...)
 	if err != nil {
@@ -1177,6 +1187,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		finalRequest.forkReview = approval
 	}
 	_, managedFinalizers := e.Worker.(*ManagedWorker)
+	finalRequest.compareBeforeFix = false
 	finalRequest.selectedFinalizer = e.Finalize != nil && managedFinalizers && e.Workspace != nil && request.development != nil
 	finalRequest.policyOrigins = nil
 	for _, origin := range request.policyOrigins {
@@ -1310,6 +1321,16 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		if len(rejected) > 0 {
 			all = projectRejectedFindings(all, rejected)
 			copy(parent.incomingStart, projectRejectedFindings(parent.incomingStart, rejected))
+		}
+		if parent.compareBeforeFix && index == 0 && role == "" && parent.Invocation.Skill == fixOwner && e.fixDecisions != nil {
+			if len(outcomes) != 1 || !outcomeSatisfied(outcomes[0]) {
+				return append(all, outcomes...), errors.Join(errors.New("fix comparison incomplete"), errors.Join(failures...))
+			}
+			checked, err := e.fixDecisions(ctx, parent, &outcomes[0])
+			if err != nil {
+				return append(append(all, outcomes...), checked), err
+			}
+			outcomes[0].reconciledDecisions = checked.reconciledDecisions
 		}
 		ctx = advanceDecisions(ctx, outcomes)
 		all = append(all, outcomes...)

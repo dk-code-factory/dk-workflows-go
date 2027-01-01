@@ -3028,7 +3028,9 @@
         "internal/workflow.TestBoundedDecisionEdit",
         "internal/workflow.TestStandalonePublicationRetainsLostEdit",
         "internal/workflow.TestSelectedDecisionHandoff",
-        "internal/workflow.TestDecisionHandoffIsolation"
+        "internal/workflow.TestDecisionHandoffIsolation",
+        "internal/workflow.TestCoordinatorDecisionOrder",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
@@ -3043,8 +3045,8 @@
         "internal/workflow/general_publication.go",
         "internal/workflow/decision_handoff.go"
       ],
-      "issue": 468,
-      "scope": "PR discussion capture, scoped decisions, native receipts, language review, separately authorized bounded edits and evidence delivery to later selected fix stages. Coordinator reconciliation before or without a selected Decisions stage remains.",
+      "issue": 470,
+      "scope": "PR discussion, scoped choices, native receipts, language review, explicit bounded edits, selected handoffs and coordinator checks before and after alternatives. Reuse of earlier sourced answers across independent runs still requires qualification.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"

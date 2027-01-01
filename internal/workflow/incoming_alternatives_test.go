@@ -81,7 +81,14 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		}}
 		worker := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 			stage := value.String(r.assessedTask["stage"])
-			stages = append(stages, stage)
+			if mode == "fix" && stage == "" {
+				stage = "reconciliation"
+			} else {
+				if mode == "fix" && !r.hasControllerEvidence(decisionHandoffField) {
+					return Outcome{}, fmt.Errorf("missing constraints before comparison")
+				}
+				stages = append(stages, stage)
+			}
 			if mode == "request drift" {
 				if err := storage.Write(manualPath, value.Map{"id": manualID}); err != nil {
 					return Outcome{}, err
@@ -92,6 +99,11 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 			}
 			report := value.Map{"complete": true, "evidence": []any{"tree"}, "findings": []any{}, "reason": "consistent"}
 			switch stage {
+			case "reconciliation":
+				report["decisions"], report["open_questions"] = []any{}, []any{}
+				if strings.Contains(r.ID, "decisions-selection") && len(value.List(value.Obj(r.Inputs["prior_context"])["comparison"])) != 1 {
+					return Outcome{}, fmt.Errorf("missing selection evidence")
+				}
 			case "assessment":
 				report = value.Merge(report, value.Map{"purpose": "Add API", "scope": "API", "rationale": "new behavior", "work_type": "feature", "mandatory_constraints": []any{}, "rubrics": []any{value.Map{"id": "api", "scope": "API", "rationale": "quality", "evidence": []any{"tree"}, "work_type": "feature", "weights": value.Map{"quality": 100}, "anchors": value.Map{"quality": value.Map{"0": "unsupported", "50": "partial", "100": "proven"}}}}})
 			case "inventory":

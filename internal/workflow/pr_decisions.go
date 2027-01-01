@@ -159,6 +159,10 @@ func (r *Runtime) prDecisions(ctx context.Context, req Request) (Outcome, error)
 	if req.ID == req.policyRoot && !req.selectedFinalizer && (r.PR == "" || action == "search" || action == "get" || action == "resolve") {
 		return r.decisions(ctx, req)
 	}
+	return r.reconcilePR(ctx, req)
+}
+
+func (r *Runtime) reconcilePR(ctx context.Context, req Request) (Outcome, error) {
 	req = bindDecisionHandoff(ctx, req)
 	req.Invocation.Instructions = decisionInstructions(ctx, req)
 	snapshot, err := r.prDecisionInputs(ctx, req)
