@@ -22,6 +22,7 @@ import (
 type Journal struct {
 	Root      string
 	ReviewAPI github.API
+	hostEnv   func(string) string
 }
 
 func normalizedTarget(target string) string {
@@ -66,7 +67,7 @@ func New(loc storage.Locations, checkout string) (Journal, error) {
 	if e != nil {
 		return Journal{}, e
 	}
-	return Journal{Root: root}, nil
+	return Journal{Root: root, hostEnv: loc.Env}, nil
 }
 func (j Journal) owned(path string) (string, error) {
 	p, e := storage.ResolveExisting(path)
@@ -283,7 +284,7 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	}
 	if kind == "request-review" {
 		m["created_at"] = time.Now().UTC().Format(time.RFC3339Nano)
-		m["origin"] = value.Map{}
+		m["origin"] = reviewOrigin(j.hostEnv)
 	}
 	if e = storage.Write(path, m); e != nil {
 		return nil, e
@@ -398,8 +399,12 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		if phase == "reconcile" {
 			field = "reconciliation_failure"
 		}
-		if m[field] == nil {
-			m[field] = value.Map{"message": "publication operation failed", "phase": phase, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
+		if m[field] == nil || field == "reconciliation_failure" {
+			failure := value.Map{"message": "publication operation failed", "phase": phase, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
+			if value.Obj(m["request"])["kind"] == "request-review" {
+				reviewFailure(failure, err)
+			}
+			m[field] = failure
 		}
 		_ = storage.Write(path, m)
 		return nil, &Diagnostic{code, path, err}
@@ -431,7 +436,11 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 			return nil, &Diagnostic{"artifact_storage", path, e}
 		}
 		if e = p.Check(ctx, m, true); e != nil {
-			return fail("publication_not_ready", "check", github.ResidualRace(e))
+			phase := "check"
+			if reused {
+				phase = "reconcile"
+			}
+			return fail("publication_not_ready", phase, github.ResidualRace(e))
 		}
 		return value.Map{"operation": path, "status": "verified", "reused": reused, "receipt": observed}, nil
 	}
@@ -476,6 +485,15 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 	}
 	// Native failures can still return authoritative command/response evidence.
 	// Retain it before reporting uncertainty; a failed send never authorizes replay.
+	if response != nil && value.Obj(m["request"])["kind"] == "request-review" {
+		// Reviewer replies can include unrelated private PR metadata. The
+		// receipt is established from the requested recipients and timeline.
+		if raw, err := value.Canonical(response); err == nil {
+			response = value.Map{"sha256": value.Hash(raw), "length": len(raw)}
+		} else {
+			response = nil
+		}
+	}
 	if response != nil {
 		m["response"] = response
 		if saveErr := storage.Write(path, m); saveErr != nil {

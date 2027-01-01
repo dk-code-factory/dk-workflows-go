@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,21 @@ var writes = regexp.MustCompile(`(?i)\b(?:mutation|subscription)\b`)
 
 // ErrNotFound means unavailable to this reader. It cannot establish deletion.
 var ErrNotFound = errors.New("GitHub resource unavailable to reader")
+
+// NativeHTTPStatus reports only the numeric status for recovery records.
+func NativeHTTPStatus(err error) int {
+	if err == nil {
+		return 0
+	}
+	match := httpStatus.FindStringSubmatch(err.Error())
+	if match == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(match[1])
+	return n
+}
+
+var httpStatus = regexp.MustCompile(`\bHTTP ([1-5][0-9]{2})\b`)
 var notFound = regexp.MustCompile(`\bHTTP 404\b`)
 var ErrAccessDenied = errors.New("GitHub read access denied")
 var denied = regexp.MustCompile(`(?i)HTTP 40[13]\b|permission denied|not authenticated|authentication failed|resource not accessible|bad credentials`)

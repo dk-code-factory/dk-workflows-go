@@ -115,3 +115,51 @@ func TestReviewDisposition(t *testing.T) {
 		t.Fatal("sent with stale decision", err)
 	}
 }
+
+type failedReviewSender struct{ publisher }
+
+func (p *failedReviewSender) Send(context.Context, value.Map) (any, error) {
+	p.sends++
+	return value.Map{"body": "unrelated private content"}, p
+}
+func (*failedReviewSender) Error() string { return "HTTP 503: Authorization: secret diagnostic" }
+func (*failedReviewSender) ExitCode() int { return 1 }
+
+func TestReviewRequestProvenance(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := map[string]string{"CODEX_THREAD_ID": "thread-123", "CLAUDE_SESSION_ID": "private session payload", "DK_WORKFLOW_RUN_ID": "workflow:9"}
+	j := journal(t)
+	j.hostEnv = func(key string) string { return env[key] }
+	const pr = "https://github.com/o/r/pull/1"
+	op, err := j.Prepare(ctx, "request-review", pr, value.Map{}, value.Map{"reviewers": []any{"alice"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := value.String(op["operation"])
+	env["CODEX_THREAD_ID"] = "another-thread"
+	env["DK_WORKFLOW_RUN_ID"] = "github_pat_ignored"
+	p := &failedReviewSender{publisher: publisher{ready: true}}
+	if _, err = j.Execute(ctx, path, p, false); err == nil {
+		t.Fatal("missing send failure")
+	}
+	saved, err := j.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := value.Obj(saved["failure"])
+	if !value.Equal(saved["origin"], value.Map{"CODEX_THREAD_ID": "thread-123", "DK_WORKFLOW_RUN_ID": "workflow:9"}) || !value.Equal(failure["exit_status"], 1) || !value.Equal(failure["http_status"], 503) || failure["phase"] != "send" || !value.Text(value.Obj(saved["response"])["sha256"]) {
+		t.Fatal(saved)
+	}
+	if _, err = j.Execute(ctx, path, p, true); err == nil {
+		t.Fatal("unobserved delivery")
+	}
+	after, err := j.Load(path)
+	if err != nil || p.sends != 1 || after["status"] != "pending" || !value.Equal(after["failure"], failure) || value.Obj(after["reconciliation_failure"])["phase"] != "reconcile" {
+		t.Fatal(after, err)
+	}
+	data, err := value.Canonical(after)
+	if err != nil || strings.Contains(string(data), "secret diagnostic") || strings.Contains(string(data), "unrelated private content") || reviewOrigin(j.hostEnv)["DK_WORKFLOW_RUN_ID"] != nil {
+		t.Fatal("unsafe review request metadata")
+	}
+}
