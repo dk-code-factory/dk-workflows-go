@@ -9,7 +9,9 @@ from posting PR approvals and merging. No additional user confirmation is needed
 
 Scheduled start/end reviewers alone,
 empty reviewer lists, incomplete optional work, caller-supplied readiness and
-reviews that discover candidates (even if later rejected) cannot grant approval.
+unresolved findings cannot grant approval. Independent verification can
+dismiss a candidate while preserving the original review report. Confirmed,
+uncertain and conflicting findings still block approval.
 Configure at least one ordinary reviewer. Unsupported work blocks the plan.
 
 The incoming PR must belong to another author, be open and non-draft, and have a
@@ -34,6 +36,12 @@ up to 20 seconds after dispatch to allow jobs to appear; it never retries approv
 retains one operation per PR/run/attempt. Permission failures and lost responses
 remain uncertain and cannot be resent. A new attempt is a distinct action that
 requires fresh clean-review evidence.
+
+A verified finalizer reports the PR, head, zero remaining gates, and
+`operations` with private paths and receipts. A verified `noop` requires two
+complete enumerations and no applicable receipt. A blocked result preserves
+earlier receipts and identifies the affected `operation` when available.
+An operation path alone establishes neither dispatch nor success.
 
 For an uncertain operation, restore access and use the retained operation path:
 

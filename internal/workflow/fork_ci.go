@@ -261,13 +261,20 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	retain := func(result value.Map) {
 		completed = append(completed, value.Map{"operation": result["operation"], "receipt": result["receipt"]})
 	}
+	blocked := func(operation string, err error) (Outcome, error) {
+		report := value.Map{"complete": false, "status": "blocked", "pr": p.URL, "head": p.Head, "operations": completed, "ci_success": nil}
+		if operation != "" {
+			report["operation"] = operation
+		}
+		return Outcome{ID: request.ID, State: "blocked", Report: report}, err
+	}
 	// Reconcile original intents before preparing another run. No uncertain
 	// response, delayed transition or advanced attempt can authorize a resend.
 	for _, op := range operations {
 		raw := value.Obj(op["request"])
 		if raw["kind"] != "ci-approve" {
 			if journal.Blocks(ctx, op, "ci-approve") {
-				return Outcome{}, errors.New("pending publication requires reconciliation before fork CI approval")
+				return blocked(value.String(op["operation"]), errors.New("pending publication requires reconciliation before fork CI approval"))
 			}
 			continue
 		}
@@ -275,7 +282,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		if op["status"] == "pending" {
 			result, err = journal.Execute(ctx, value.String(op["operation"]), publication.ForkCI{API: r.API, ReconcileOnly: true}, true)
 			if err != nil {
-				return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+				return blocked(value.String(op["operation"]), err)
 			}
 		}
 		pull := value.Obj(value.Obj(raw["approved"])["pull"])
@@ -284,11 +291,11 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		}
 	}
 	if err := ready(ctx); err != nil {
-		return Outcome{}, err
+		return blocked("", err)
 	}
 	gates, err := github.ForkGates(ctx, r.API, p)
 	if err != nil {
-		return Outcome{}, err
+		return blocked("", err)
 	}
 	for _, gate := range gates {
 		identity := p
@@ -296,24 +303,24 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		approved := value.Map{"pull": value.Clone(identity), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
 		op, err := journal.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": e.evidence}, approved)
 		if err != nil {
-			return Outcome{}, err
+			return blocked("", err)
 		}
 		operation := value.String(op["operation"])
 		result, err := journal.Execute(ctx, operation, publisher, false)
 		if err != nil {
-			return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+			return blocked(operation, err)
 		}
 		retain(result)
 	}
 	if err := ready(ctx); err != nil {
-		return Outcome{}, err
+		return blocked("", err)
 	}
 	remaining, err := github.ForkGates(ctx, r.API, p)
 	if err != nil || len(remaining) != 0 {
-		return Outcome{ID: request.ID, Report: value.Map{"operations": completed, "ci_success": nil}}, errors.Join(err, errors.New("fork execution gates remain or cannot be observed"))
+		return blocked("", errors.Join(err, errors.New("fork execution gates remain or cannot be observed")))
 	}
 	sort.Slice(completed, func(i, j int) bool {
 		return value.String(value.Obj(completed[i])["operation"]) < value.String(value.Obj(completed[j])["operation"])
 	})
-	return complete(request, value.Map{"operations": completed, "approved_runs": len(completed), "ci_success": nil}), nil
+	return complete(request, value.Map{"status": "verified", "noop": len(completed) == 0, "pr": p.URL, "head": p.Head, "eligible_runs_remaining": 0, "operations": completed, "approved_runs": len(completed), "ci_success": nil}), nil
 }
