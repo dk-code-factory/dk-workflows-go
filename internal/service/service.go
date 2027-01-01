@@ -95,7 +95,7 @@ type submission struct {
 }
 
 func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
-	if strings.HasPrefix(sub.Key, "event:") {
+	if strings.HasPrefix(sub.Key, "event:") || strings.HasPrefix(sub.Key, "parent:") {
 		return scheduler.Spec{}, plugin.Input{}, servicepolicy.Gate{}, errors.New("reserved admission key")
 	}
 	return s.resolveTriggered(ctx, sub, nil)
@@ -221,6 +221,8 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 			return nil, err
 		}
 		return value.Map{"report": report}, nil
+	case "coordinate":
+		return s.coordinate(ctx, args)
 	case "submit":
 		var sub submission
 		if err := decode(args, &sub); err != nil {
@@ -285,6 +287,9 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 		return value.Map{"jobs": jobs}, nil
 	case "status":
 		if len(args) == 1 && value.Text(args["id"]) {
+			if parent, err := s.Queue.Parent(ctx, value.String(args["id"])); err != nil || parent != nil {
+				return parent, err
+			}
 			job, err := s.Queue.Get(ctx, value.String(args["id"]))
 			if err != nil {
 				return nil, err
@@ -425,10 +430,10 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 			if err != nil || len(fresh.operations) != 0 {
 				return "interrupted"
 			}
-			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || t.Kind == "issue" && linked != "") {
+			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || t.Kind == "issue" && linked != "") || strings.HasPrefix(c.Spec.Key, "parent:") && (linked != "" || c.Spec.PR != 0) {
 				reason = "pr_handoff"
 				n := c.Spec.PR
-				if t.Kind == "issue" {
+				if linked != "" {
 					if _, err = fmt.Sscanf(linked, "https://"+c.Repository+"/pull/%d", &n); err != nil || linked != fmt.Sprintf("https://%s/pull/%d", c.Repository, n) {
 						return "interrupted"
 					}

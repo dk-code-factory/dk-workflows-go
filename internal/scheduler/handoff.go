@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -24,6 +25,12 @@ PRAGMA user_version=8;`
 
 func (s *Store) TrackPull(ctx context.Context, c Claim, n int) error {
 	t := c.Spec.Trigger
+	if t == nil && strings.HasPrefix(c.Spec.Key, "parent:") {
+		if c.Spec.PR != 0 && c.Spec.PR != n {
+			return errors.New("parent PR changed")
+		}
+		t = &Trigger{Kind: "issue", Source: value.MustDigest(c.Spec.Input)}
+	}
 	if n <= 0 || t == nil || !digest.MatchString(t.Source) || !digest.MatchString(c.Spec.Policy) {
 		return errors.New("invalid tracked PR")
 	}

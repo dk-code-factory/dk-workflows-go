@@ -130,3 +130,49 @@ not establish that a particular App write succeeded. The original job
 state and publication journal remain separate. The scheduler upgrade to
 schema 8 adds these associations and merge observations. Existing jobs
 without retained links keep their original state.
+
+### Coordinating repositories
+
+Use `service coordinate --input group.json` or MCP `service_coordinate`.
+Supply two to 64 distinct onboarded repositories. Each child takes its
+own workflow input and optional priority. Put prerequisites first.
+
+```json
+{
+  "key": "affinity-review-1",
+  "children": [
+    {
+      "repository": "github.com/scylladb/alternator-client-golang",
+      "workflow": {
+        "skill": "dk-workflows:dk-develop",
+        "request": "Implement the approved key affinity change and regression tests.",
+        "managed_workspace": true,
+        "directory": "/srv/clients/golang"
+      }
+    },
+    {
+      "repository": "github.com/scylladb/alternator-client-python",
+      "after": ["github.com/scylladb/alternator-client-golang"],
+      "workflow": {
+        "skill": "dk-workflows:dk-develop",
+        "request": "Implement the approved key affinity change for Python.",
+        "managed_workspace": true,
+        "directory": "/srv/clients/python"
+      }
+    }
+  ]
+}
+```
+
+Each repository must admit the request independently. No child inherits
+another's answers, publication permission, validation or budget. The example
+does not grant draft creation. Supply the ordinary development publication
+contract for a draft. Set `require_merge` on a prerequisite to wait for
+both its successful workflow and its observed merge. That option requires
+an App, monitoring permission and a PR or initial publication plan.
+
+The scheduler stores all children and dependencies in one transaction.
+Reusing the same key and resolved inputs returns the same parent. Inspect
+`service status --id PARENT` for child jobs, outstanding merges and
+blocked dependencies. Only a fully successful group reports `complete`.
+Schema 9 adds the parent and child tables.
