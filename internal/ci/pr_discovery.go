@@ -126,7 +126,8 @@ func (r Registry) searchTests(ctx context.Context, api github.API, targets []val
 	return found, nil
 }
 
-func (r Registry) evidenceFile(data value.Map) (string, error) {
+// SaveEvidence stores a content-addressed private discovery source or report.
+func (r Registry) SaveEvidence(data value.Map) (string, error) {
 	raw, err := value.Canonical(data)
 	if err != nil {
 		return "", err
@@ -174,7 +175,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if currentChecks := value.Obj(partial["current"]); currentChecks != nil {
 		retained = currentChecks
 	}
-	evidencePath, err := r.evidenceFile(retained)
+	evidencePath, err := r.SaveEvidence(retained)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +243,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 			seen[id] = true
 		}
 	}
-	path, err := r.evidenceFile(value.Map{"head": snapshot["head"], "fingerprint": key, "targets": missing})
+	path, err := r.SaveEvidence(value.Map{"head": snapshot["head"], "fingerprint": key, "targets": missing})
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +294,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 		}
 		issues = []value.Map{}
 	}
-	file, err := r.evidenceFile(value.Map{"open_issues": issues})
+	file, err := r.SaveEvidence(value.Map{"open_issues": issues})
 	if err != nil {
 		return nil, err
 	}

@@ -64,7 +64,7 @@ func (s *historyScan) interrupted(cause error) error {
 	if len(s.sources) == 0 {
 		return cause
 	}
-	report := value.Map{"repository": s.collector.repository, "attempt_sources": s.sources, "observations": s.observations, "missing": s.missing, "limited": true, "authority": false}
+	report := value.Map{"repository": s.collector.repository, "attempt_sources": s.sources, "runs_file": s.listingFile, "observations": s.observations, "missing": s.missing, "limited": true, "authority": false}
 	path := filepath.Join(filepath.Dir(s.cache), value.MustDigest(report)+".json")
 	if err := storage.Write(path, report); err != nil {
 		return errors.Join(cause, err)

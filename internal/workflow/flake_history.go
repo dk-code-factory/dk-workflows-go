@@ -17,6 +17,7 @@ const historyJobLimit = 200
 const historyObservationLimit = 4096
 
 type historyScan struct {
+	listingFile                    string
 	followup                       *followupJob
 	collector                      *flakeCollector
 	cache                          string
@@ -219,16 +220,25 @@ func (r *Runtime) scanHistory(ctx context.Context, request Request, raw value.Ma
 			return Outcome{}, err
 		}
 	}
-	runs, limited, err := github.HistoryRuns(ctx, c.api, c.repo, value.String(raw["workflow"]), c.now.AddDate(0, 0, -days), limit)
+	registry, err := ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
 	if err != nil {
 		return Outcome{}, err
 	}
+	listing, err := github.HistoryRuns(ctx, c.api, c.repo, value.String(raw["workflow"]), c.now.AddDate(0, 0, -days), limit)
+	if err != nil {
+		return Outcome{}, err
+	}
+	listingFile, err := registry.SaveEvidence(listing.Response)
+	if err != nil {
+		return Outcome{}, err
+	}
+	runs, limited := listing.Runs, listing.Limited
 	cache := filepath.Join(dir, "attempts")
 	resolved, err := storage.ResolveExisting(cache)
 	if err != nil || resolved != cache {
 		return Outcome{}, errors.New("private history cache path required")
 	}
-	s := historyScan{collector: c, selectedJobs: jobs, cache: cache, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
+	s := historyScan{listingFile: listingFile, collector: c, selectedJobs: jobs, cache: cache, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
 	// Reserve time to persist an honest partial report when a long history
 	// exceeds the evidence budget. Never detach from caller cancellation.
 	scanCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
@@ -256,14 +266,10 @@ scan:
 	if err := ci.Phase(ctx, "record history"); err != nil {
 		return Outcome{}, s.interrupted(err)
 	}
-	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "selected_jobs": jobs, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "attempt_sources": s.sources, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
+	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "selected_jobs": jobs, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "attempt_sources": s.sources, "runs_file": listingFile, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
 	digest := value.MustDigest(report)
 	path := filepath.Join(dir, digest+".json")
 	if err := storage.Write(path, report); err != nil {
-		return Outcome{}, err
-	}
-	registry, err := ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
-	if err != nil {
 		return Outcome{}, err
 	}
 	if err := registry.Save(ctx, historyObservations(c.repository, s.observations)); err != nil {
