@@ -80,6 +80,9 @@ func TestFeedbackCoordinatorAssignmentsAndAnswers(t *testing.T) {
 					}
 					seen[child.ID] = true
 					report := feedbackReport(id, dispositions[id])
+					if id == "thread:TH1" {
+						report["requests"] = []any{value.Map{"excerpt": "private original excerpt"}}
+					}
 					if err := child.Validate(report); err != nil {
 						return Outcome{}, err
 					}
@@ -89,6 +92,9 @@ func TestFeedbackCoordinatorAssignmentsAndAnswers(t *testing.T) {
 					if !seen[child.ID] || work.ID != child.ID || !strings.Contains(instruction, "no_reply") {
 						t.Fatal("verification lost its producer", child, work)
 					}
+					if work.Report["feedback_id"] == "thread:TH1" && len(value.List(work.Report["requests"])) != 1 {
+						t.Fatal("verifier lost full request evidence")
+					}
 					verified[child.ID] = true
 					return value.Map{"producer": child.ID}, Outcome{ID: child.ID + "/finalizer-verification", Complete: true}, nil
 				},
@@ -96,6 +102,11 @@ func TestFeedbackCoordinatorAssignmentsAndAnswers(t *testing.T) {
 			out, err := coordinator.run(context.Background(), request, skill == "dk-workflows:dk-pr-feedback-reply", policy, items)
 			if err != nil || !out.Complete || len(seen) != 3 || len(verified) != 3 || len(value.List(out.Report["feedback_answers"])) != 2 || len(value.List(out.Report["feedback_assessments"])) != 3 {
 				t.Fatal(out, err, seen, verified)
+			}
+			for _, raw := range value.List(value.Clone(out.Report["tasks"])) {
+				if value.Obj(value.Obj(raw)["report"])["requests"] != nil {
+					t.Fatal("duplicated request evidence")
+				}
 			}
 			for _, raw := range value.List(out.Report["feedback_answers"]) {
 				if value.Obj(value.Obj(raw)["proof"])["producer"] == request.ID+"/feedback-item/"+value.MustDigest("reviews:201") {

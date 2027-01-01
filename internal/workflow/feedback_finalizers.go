@@ -217,6 +217,7 @@ func (c feedbackCoordinator) run(ctx context.Context, request Request, answersOn
 		summary := out
 		summary.Report = maps.Clone(out.Report)
 		delete(summary.Report, "answer")
+		delete(summary.Report, "requests")
 		outcomes = append(outcomes, summary)
 		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
 			return aggregate(request.ID, outcomes), errors.Join(err, errors.New("feedback assessment incomplete"))
