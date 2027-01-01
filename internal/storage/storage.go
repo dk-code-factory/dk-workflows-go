@@ -437,3 +437,21 @@ func RemoveFile(path string) error {
 	}
 	return syncDirectory(filepath.Dir(path))
 }
+
+// LegacyRoot retains the original case-sensitive private iteration address.
+func (l Locations) LegacyRoot(repository string) (string, error) {
+	parts := strings.Split(repository, "/")
+	if len(parts) != 3 {
+		return "", errors.New("expected host/owner/repository")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.Trim(part, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != "" {
+			return "", errors.New("invalid repository address")
+		}
+	}
+	root, err := l.Path("legacy_runs")
+	if err != nil {
+		return "", err
+	}
+	return PrivateRoot(filepath.Join(root, repository), "")
+}

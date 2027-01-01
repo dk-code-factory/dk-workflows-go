@@ -52,9 +52,12 @@ func Identity(repository, pr string) (value.Map, error) {
 	if e != nil {
 		return nil, e
 	}
-	parts := strings.Split(strings.TrimSuffix(u.Path, "/"), "/")
-	if u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 5 || parts[3] != "pull" || strings.ToLower(u.Host+"/"+parts[1]+"/"+parts[2]) != repository {
+	parts := strings.Split(strings.TrimRight(u.Path, "/"), "/")
+	if u.Scheme != "https" || u.RawPath != "" || u.ForceQuery || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 5 || parts[3] != "pull" || strings.ToLower(u.Host+"/"+parts[1]+"/"+parts[2]) != repository {
 		return nil, errors.New("PR URL must identify the canonical repository")
+	}
+	if strings.Trim(parts[4], "0123456789") != "" {
+		return nil, errors.New("decimal PR number required")
 	}
 	n, e := strconv.Atoi(parts[4])
 	if e != nil || n <= 0 {

@@ -174,7 +174,14 @@ func TestOpenLockedRegularPreservesInodeAndRejectsSymlinkOrLiveOwner(t *testing.
 	if e = first.Close(); e != nil {
 		t.Fatal(e)
 	}
+	// A parallel Git fork may still hold the close-on-exec descriptor
+	// between fork and exec. Only retry contention after closing the owner.
+	deadline := time.Now().Add(time.Second)
 	resumed, e := OpenLockedRegular(path)
+	for LockHeld(e) && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		resumed, e = OpenLockedRegular(path)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -232,5 +239,72 @@ func TestXDGTaskStateRoot(t *testing.T) {
 	root = "relative"
 	if _, err := loc.Path("tasks"); err == nil {
 		t.Fatal("relative XDG path accepted")
+	}
+}
+
+func TestPinnedStorageLocations(t *testing.T) {
+	t.Parallel()
+	for domain, want := range map[string][3]string{
+		"tasks":       {"STATE", ".local/state", "dk-workflows/v2"},
+		"operations":  {"STATE", ".local/state", "dk-pr-skills/v2/operations"},
+		"ci":          {"STATE", ".local/state", "dk-pr-skills/v2/ci"},
+		"config":      {"CONFIG", ".config", "dk-workflows/v2"},
+		"policies":    {"DATA", ".local/share", "codex-repo-rules"},
+		"completion":  {"DATA", ".local/share", "dk-pr-iter/completion-prompts"},
+		"legacy_runs": {"DATA", ".local/share", "dk-pr-iter"},
+	} {
+		home, base := t.TempDir(), ""
+		loc := Locations{Home: home, Env: func(k string) string {
+			if k == "XDG_"+want[0]+"_HOME" {
+				return base
+			}
+			return "wrong"
+		}}
+		if got, e := loc.Path(domain); e != nil || got != filepath.Join(home, want[1], want[2]) {
+			t.Fatal(domain, got, e)
+		}
+		base = t.TempDir()
+		if got, e := loc.Path(domain); e != nil || got != filepath.Join(base, want[2]) {
+			t.Fatal(domain, got, e)
+		}
+		base = "relative"
+		if _, e := loc.Path(domain); e == nil {
+			t.Fatal(domain)
+		}
+	}
+	loc := Locations{Home: t.TempDir()}
+	if got, e := loc.LegacyRoot("github.com/O/Repo"); e != nil || filepath.Base(got) != "Repo" {
+		t.Fatal(got, e)
+	}
+	for _, repo := range []string{"github.com/../repo", "github.com//repo", "github.com/o/r/path", "bad host/o/r"} {
+		if _, err := loc.LegacyRoot(repo); err == nil {
+			t.Fatal(repo)
+		}
+	}
+}
+func TestPrivateMutationRollback(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "record")
+	initial := value.Map{"count": 0}
+	fail := errors.New("rollback")
+	if err := Mutate(t.Context(), file, initial, func(m value.Map) error { m["count"] = 3; return fail }); !errors.Is(err, fail) || initial["count"] != 0 {
+		t.Fatal(err, initial)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	results := make(chan error, 6)
+	for range 6 {
+		go func() {
+			results <- Mutate(t.Context(), file, initial, func(m value.Map) error { m["count"] = value.Int(m["count"]) + 1; return nil })
+		}()
+	}
+	for range 6 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, err := Read(file); err != nil || value.Int(m["count"]) != 6 {
+		t.Fatal(m, err)
 	}
 }

@@ -50,14 +50,9 @@ func New(loc storage.Locations, checkout string) (Journal, error) {
 	if e != nil {
 		return Journal{}, e
 	}
-	root, e = storage.ResolveExisting(root)
+	root, e = storage.PrivateRoot(root, checkout)
 	if e != nil {
 		return Journal{}, e
-	}
-	if checkout != "" {
-		if e = storage.Outside(root, checkout); e != nil {
-			return Journal{}, e
-		}
 	}
 	return Journal{root}, nil
 }
@@ -179,6 +174,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	digest := value.MustDigest(request)
 	// These addresses and lock ordering are shared with the Python runtime.
 	scope := filepath.Join(j.Root, value.MustDigest(target))
+	if resolved, e := j.owned(scope); e != nil || resolved != scope {
+		return nil, errors.Join(e, errors.New("publication scope must be a private directory"))
+	}
 	unlock, e := storage.Lock(ctx, filepath.Join(scope, ".prepare.lock"))
 	if e != nil {
 		return nil, e
