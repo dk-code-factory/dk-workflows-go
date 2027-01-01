@@ -225,3 +225,17 @@ record revision while preserving the governing policy fingerprint for other
 candidates. Changing the active decision requires a fresh assessment.
 Older plans that included the entire file revision still require that
 original revision.
+
+## Reconciling PR decisions
+
+With a PR subject, `dk-pr-decisions` reads the configured section, PR metadata,
+comments, reviews and threads. The native reviewer receives the original
+instructions and supplied prior context. Each choice records a scope, a
+disposition and verbatim quotations keyed to the captured discussion or
+assignment. A quotation proves the words appeared in that source. The reviewer
+still needs to establish authority and interpret conditions and exceptions.
+
+Language review stops at the first unchanged pass or the configured limit.
+The controller checks original receipts and reads the PR again before
+acceptance. Changed evidence requires a refresh. Open questions block completion.
+These reports stay private. Reconciliation alone never edits the PR.

@@ -49,9 +49,9 @@ func validateControllerFinalizer(skill string, work Outcome) error {
 		if work.LiveCheck != "ci" {
 			return errors.New("required CI finalizer lacks current controller proof")
 		}
-	case "dk-workflows:dk-pr-decisions":
-		if work.Report["coverage_complete"] != true || !value.Text(work.Report["catalog_snapshot"]) {
-			return errors.New("decision finalizer lacks complete current catalogue proof")
+	case prDecisionSkill:
+		if !value.Text(work.Report["decision_snapshot"]) || value.List(work.Report["pr_decisions"]) == nil || len(value.List(work.Report["decision_receipts"])) == 0 || value.List(work.Report["open_questions"]) == nil || len(value.List(work.Report["open_questions"])) > 0 {
+			return errors.New("PR decision finalizer lacks settled evidence")
 		}
 	default:
 		return fmt.Errorf("selected %s has no verified finalizer completion contract", skill)

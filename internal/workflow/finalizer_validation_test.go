@@ -88,7 +88,7 @@ func TestControllerFinalizerProof(t *testing.T) {
 		{"stale validation", config.ValidationSkill, Outcome{Complete: true}, true},
 		{"live CI", "dk-workflows:dk-ci", Outcome{LiveCheck: "ci"}, false},
 		{"cached CI success", "dk-workflows:dk-ci", Outcome{Complete: true, Reused: true}, true},
-		{"complete decisions", "dk-workflows:dk-pr-decisions", Outcome{Report: value.Map{"coverage_complete": true, "catalog_snapshot": "catalog"}}, false},
+		{"catalogue alone cannot settle PR decisions", "dk-workflows:dk-pr-decisions", Outcome{Report: value.Map{"coverage_complete": true, "catalog_snapshot": "catalog"}}, true},
 		{"partial decisions", "dk-workflows:dk-pr-decisions", Outcome{Report: value.Map{"catalog_snapshot": "catalog"}}, true},
 		{"missing catalogue", "dk-workflows:dk-pr-decisions", Outcome{Report: value.Map{"coverage_complete": true}}, true},
 		{"unknown controller", "dk-workflows:dk-config", Outcome{Complete: true}, true},
