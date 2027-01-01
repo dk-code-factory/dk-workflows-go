@@ -558,3 +558,10 @@ exactly the verified changes without inline comments. A rejection on
 the same head stops ordinary review. After a new head arrives the
 evidence serves as historical design context and ordinary review remains
 due. This command cannot publish a review.
+
+For an assessment with scoped decisions, use `task assessed-plan` with
+the same review skill, PR, repository and operation. A newer head retains
+the consumed decision records in order, including independent verification.
+For an explicit comparison add `--input direct-request.json`. This form
+requires the original request and alignment with the current PR head and
+body, even when a prior rejection was verified.

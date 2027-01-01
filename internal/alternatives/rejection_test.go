@@ -3,6 +3,8 @@ package alternatives
 import (
 	"context"
 	"fmt"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,11 +24,8 @@ func (read rejectionReader) Call(_ context.Context, method, path string, _ value
 
 func TestReconcileRejection(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	stages, _, add := legacyFixture(t)
-	head, newer := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	const pr = "https://github.com/o/r/pull/1"
-	subject := value.Map{"repository": "github.com/o/r", "pr": pr}
+	head := strings.Repeat("a", 40)
 	add("assessment", value.Map{"required": true})
 	add("comparison", legacyComparison())
 	add("selection", value.Map{"mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "lower score"}})
@@ -34,6 +33,16 @@ func TestReconcileRejection(t *testing.T) {
 	value.Obj(alignment["record"])["commits"] = value.Map{"head": head}
 	verify := add("verification", value.Map{"disposition": "confirmed", "required_changes": "fix mismatch"})
 	value.Obj(verify["record"])["commits"] = value.Map{"head": head}
+	checkRejection(t, stages, false, 4)
+}
+
+func checkRejection(t *testing.T, stages value.Map, assessed bool, count int) {
+	t.Helper()
+	ctx := t.Context()
+	head, newer := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	const pr = "https://github.com/o/r/pull/1"
+	subject := value.Map{"repository": "github.com/o/r", "pr": pr}
+	verify := value.Obj(stages["verification"])
 	for _, mode := range []string{"current", "advanced", "moving", "pending", "wrong text", "comment", "wrong head", "inline", "dismissed", "changed actor", "same reviewer", "changed receipt"} {
 		j := publication.Journal{Root: t.TempDir()}
 		approved := value.Map{"kind": "post-review", "event": "REQUEST_CHANGES", "pr": pr, "head": head, "actor": "bot", "actor_id": 7, "body": "fix mismatch"}
@@ -96,7 +105,7 @@ func TestReconcileRejection(t *testing.T) {
 			}
 			return nil, fmt.Errorf("unexpected %s", path)
 		})
-		result, err := observeRejection(ctx, subject, stages, j, path, api)
+		result, err := observeRejection(ctx, subject, stages, j, path, api, assessed, false)
 		if mode != "current" && mode != "advanced" {
 			if err == nil {
 				t.Fatal(mode, result)
@@ -106,8 +115,30 @@ func TestReconcileRejection(t *testing.T) {
 		if err != nil || result["ordinary_review_complete"] != false || result["publicationAuthority"] != false || result["release_reviewers"] != (mode == "advanced") {
 			t.Fatal(mode, result, err)
 		}
-		if mode == "current" && result["outcome"] != "alternatives_rejected" || mode == "advanced" && (result["outcome"] != "planned" || len(value.List(result["governing_evidence"])) != 4) {
+		if mode == "current" && result["outcome"] != "alternatives_rejected" || mode == "advanced" && (result["outcome"] != "planned" || len(value.List(result["governing_evidence"])) != count) {
 			t.Fatal(result)
+		}
+
+		if assessed {
+			metadata := filepath.Join(t.TempDir(), "metadata")
+			if err := storage.Write(metadata, value.Map{"body": "", "headRefOid": head}); err != nil {
+				t.Fatal(err)
+			}
+			align := value.Obj(stages["alignment"])
+			value.Obj(value.Obj(align["managed"])["definition"])["inputs"] = value.Map{"alternatives_current_pr": metadata}
+			value.Obj(value.Obj(align["components"])["inputs"])["alternatives_current_pr"], err = tasks.Resource(metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := observeRejection(ctx, subject, stages, j, path, api, true, true); (err == nil) != (mode == "current") {
+				t.Fatal(mode, err)
+			}
+			if err := storage.Write(metadata, value.Map{"body": "changed", "headRefOid": head}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := observeRejection(ctx, subject, stages, j, path, api, true, true); err == nil {
+				t.Fatal("changed metadata accepted")
+			}
 		}
 	}
 }

@@ -774,12 +774,6 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				result, err = store.Progress(*run, *after, *limit)
 			case "result":
 				result, err = store.Result(*taskKey, *section)
-			case "assessed-plan":
-				if *inputPath != "" {
-					result, err = alternatives.RequestedPlan(ctx, store, *skill, *inputPath)
-				} else {
-					result, err = alternatives.AssessedPlan(ctx, store, *skill)
-				}
 			case "alternatives-impact":
 				options, errRead := read(*optionsPath)
 				if errRead != nil {
@@ -790,7 +784,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return errors.New("impact requires a PR")
 				}
 				result, err = alternatives.ImpactPlan(ctx, store, loader, *upstream, options, github.CLI{Host: u.Host, Directory: *directory})
-			case "legacy-alternatives-plan":
+			case "assessed-plan", "legacy-alternatives-plan":
 				if *operation != "" {
 					if *skill != "dk-workflows:dk-pr-review" || *optionsPath != "" {
 						return errors.New("rejection reconciliation requires the incoming PR review owner without overrides")
@@ -803,7 +797,23 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					if e != nil || u.Host == "" {
 						return errors.New("PR required for rejection reconciliation")
 					}
-					result, err = alternatives.ReconcileRejection(ctx, store, journal, *operation, github.CLI{Host: u.Host, Directory: *directory})
+					api := github.CLI{Host: u.Host, Directory: *directory}
+					if sub == "assessed-plan" {
+						result, err = alternatives.ReconcileAssessedRejection(ctx, store, journal, *operation, api, *inputPath)
+					} else {
+						if *inputPath != "" {
+							return errors.New("manual request requires assessed-plan")
+						}
+						result, err = alternatives.ReconcileRejection(ctx, store, journal, *operation, api)
+					}
+					break
+				}
+				if sub == "assessed-plan" {
+					if *inputPath != "" {
+						result, err = alternatives.RequestedPlan(ctx, store, *skill, *inputPath)
+					} else {
+						result, err = alternatives.AssessedPlan(ctx, store, *skill)
+					}
 					break
 				}
 				options, readErr := read(*optionsPath)
