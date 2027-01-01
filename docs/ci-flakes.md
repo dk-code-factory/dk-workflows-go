@@ -130,7 +130,10 @@ An infrastructure retry needs a diagnosis for each failed job with its log
 reference and a reason the failure is transient and unrelated to the PR.
 The controller supplies the Git diff and commit series, then checks the
 capture again before dispatch. A missing diff or a patch over 128 KiB
-blocks this retry path. A single round can rerun one workflow.
+blocks this retry path. When several workflows qualify, each round retries
+one workflow, preferring the lowest attempt number and then the lowest
+run ID. The controller observes all checks again and reassesses remaining
+failures before spending another retry.
 The owning fix policy can lower `ci_reruns_per_head` or
 `ci_repairs_per_cycle` to zero. Resuming the request preserves consumed
 attempts and the lowest retained limits. The managed repair loop also
