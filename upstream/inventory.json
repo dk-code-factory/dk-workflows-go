@@ -1187,19 +1187,22 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestFlakeShardEvidenceBindsExactArtifactAndFailure",
-        "internal/ci.TestNamedStepReports"
+        "internal/ci.TestNamedStepReports",
+        "internal/workflow.TestFlakeHistory"
       ],
       "goImplementation": [
         "internal/github/flake_logs.go",
         "internal/github/flake_artifact.go",
         "internal/ci/flake_report.go",
         "internal/workflow/flake_shards.go",
-        "internal/ci/test_reports.go"
+        "internal/ci/test_reports.go",
+        "internal/github/flake_history.go",
+        "internal/workflow/flake_history.go"
       ],
-      "issue": 263,
+      "issue": 414,
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
-      "scope": "Bounded exact-attempt named-test evidence from direct JSON step output and matching sharded command artifacts. Scanning unlinked run history remain.",
+      "scope": "Bounded completed-run and targeted history, attempt-scoped job inventories and archive reuse, named step reports, authenticated sharded test artifacts and private evidence reports. Cross-scan caching and automatic targeted discovery remain open.",
       "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
       "status": "partial",
       "symbols": [
