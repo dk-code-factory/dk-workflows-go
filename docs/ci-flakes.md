@@ -145,3 +145,22 @@ Use `dk-workflows ci exceptions --scope effective` to inspect the current
 selection and source fingerprints. Use `--scope user` or `--scope repo` to
 inspect one layer. An empty repository file overrides user exceptions.
 Only an absent file inherits them. Upstream exceptions never apply.
+
+## Actions history
+
+Use the following input with `dk-ci-flakes` to inspect completed attempts
+independently of issue declarations. Omit all three filters for the recent
+repository history, or specify the workflow alone or with a job.
+
+```json
+{"flakes":{"mode":"history","workflow":".github/workflows/test.yml","job":"test","test":"fixture::TestIntermittent"}}
+```
+
+History uses `lookback_days` (1–365) and `max_runs` (1–100). It reads at
+most 200 attempts and 200 jobs per scan, with room for 4,096 named outcomes
+and 100 missing evidence records. It reserves the final five seconds of
+the one-minute budget for the report. Check `limited` and `missing_count`
+before drawing conclusions. The response previews 20 items per list.
+The private `evidence_file` contains the full collected lists, revision,
+run, attempt, job and step identities, source and log digests. Raw logs
+stay in memory. The report grants no waiver or rerun permission.

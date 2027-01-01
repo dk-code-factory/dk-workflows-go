@@ -121,7 +121,7 @@ func flakeShardTests(ctx context.Context, archive *zip.Reader, shard int, conclu
 		if i < 2 || conclusion == "failure" && outcome != "failure" {
 			continue
 		}
-		if outcome == "success" && !slices.ContainsFunc(cmd.Observed, func(e struct{ Action, Package, Test string }) bool {
+		if outcome == "success" && test != "" && !slices.ContainsFunc(cmd.Observed, func(e struct{ Action, Package, Test string }) bool {
 			return e.Action == "pass" && e.Package+"::"+e.Test == test
 		}) {
 			continue
@@ -145,12 +145,12 @@ func flakeShardTests(ctx context.Context, archive *zip.Reader, shard int, conclu
 			return nil, err
 		}
 		for _, row := range tests {
-			if outcome == "failure" || row.Test == test {
+			if outcome == "failure" || test == "" || row.Test == test {
 				result = append(result, row)
 			}
 		}
 	}
-	if len(result) == 0 || conclusion == "success" && len(result) != 1 {
+	if len(result) == 0 || conclusion == "success" && test != "" && len(result) != 1 {
 		return nil, invalid
 	}
 	return result, nil
