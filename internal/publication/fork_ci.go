@@ -74,6 +74,9 @@ func (f ForkCI) Check(ctx context.Context, operation value.Map, after bool) erro
 	if err != nil {
 		return err
 	}
+	if current.Pull.AuthorID != p.AuthorID {
+		return errors.New("reviewed author changed during fork gate inspection")
+	}
 	return pin.Check(current, true, true, true)
 }
 
