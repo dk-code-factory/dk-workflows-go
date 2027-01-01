@@ -73,6 +73,11 @@ func (r *Runtime) coordinateDecisions(ctx context.Context, parent Request, compa
 		inputs["comparison"] = dependencyOutcomes([]Outcome{*comparison})
 	}
 	req := Request{ID: parent.ID + "/decisions-" + phase, Invocation: config.Invocation{Skill: prDecisionSkill, Agent: parent.Invocation.Agent, Instructions: parent.Invocation.Instructions}, Inputs: inputs, policyRoot: parent.policyRoot, policyOrigins: parent.policyOrigins, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies}
+	paths := []string{}
+	req.Binding = &StageBinding{Paths: &paths}
+	if selected := sourcePaths(parent); selected != nil {
+		req.Binding.Paths = selected
+	}
 	out, err := r.reconcilePR(ctx, req)
 	if err != nil {
 		return out, err
@@ -83,4 +88,30 @@ func (r *Runtime) coordinateDecisions(ctx context.Context, parent Request, compa
 	proof := out.reconciledDecisions
 	out.reconciledDecisions = value.Map{"task": proof["task"], "original_instructions": proof["original_instructions"], "decisions": proof["decisions"]}
 	return out, nil
+}
+
+// A CI observation, independent verification or routing-only plan does not
+// consume design choices. Preserve its original admission and recovery path.
+func needsFixConstraints(parent Request, prefix, groups [][]config.Invocation) bool {
+	if len(prefix) > 0 {
+		return true
+	}
+	for _, group := range groups {
+		for _, call := range group {
+			if call.Skill == "dk-workflows:dk-pr-feedback-address" {
+				if parent.Inputs["action"] == nil {
+					return true
+				}
+				continue
+			}
+			role := call.Role
+			if role == "" {
+				role = config.DefaultRole(call.Skill)
+			}
+			if role == "implementation" || role == "coding" {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -103,7 +103,6 @@ func (f *liveCIFixture) run(ctx context.Context) (Outcome, error) {
 		}
 	})}
 	runtime.Bind()
-	e.fixDecisions = nil // Isolate the CI lifecycle from PR discussion and native reconciliation.
 	e.BeforeLeaf, e.AfterLeaf = nil, nil
 	inspect := e.Handlers["dk-workflows:dk-config"]
 	e.Handlers["dk-workflows:dk-config"] = func(ctx context.Context, r Request) (Outcome, error) { f.inspections++; return inspect(ctx, r) }

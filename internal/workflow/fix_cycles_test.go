@@ -659,7 +659,7 @@ func findingFixFixture(t *testing.T) *initialFixture {
 				rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": status, "reason": "Checked answer and its exact regression expectation.", "references": []any{"first.go", "first_test.go"}})
 			}
 			report["dispositions"] = rows
-		} else if broken && strings.Contains(id, "/pr-iteration/") && !strings.HasSuffix(id, "/implementation") && !strings.HasSuffix(id, "/commit-preparation") {
+		} else if broken && strings.Contains(id, "/pr-iteration/") && !strings.HasSuffix(id, "/reconcile") && !strings.HasSuffix(id, "/implementation") && !strings.HasSuffix(id, "/commit-preparation") {
 			report["findings"] = []any{value.Map{"path": "first.go", "description": "answer returns one but regression requires two"}}
 		}
 		return report

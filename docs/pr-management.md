@@ -264,8 +264,10 @@ it. Tasks running in parallel with Decisions see only earlier evidence.
 Open questions remain blocking for dependent work even if the Decisions
 stage itself was marked optional.
 
-The fix coordinator also checks constraints at entry and reconciles the
-result of a configured alternatives comparison before the remaining tasks.
+The fix coordinator checks constraints before comparisons, implementation,
+feedback assessment and confirmed finding repairs. It reconciles the result
+of a configured alternatives comparison before the remaining tasks.
+Pure CI observation and routing retain their independent admission paths.
 These read-only checks run even when the plan omits Decisions. They leave
 the configured task list and publication permissions unchanged. The native
 assessment keeps the full snapshot and receipt. Later tasks consume its

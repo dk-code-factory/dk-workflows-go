@@ -76,7 +76,6 @@ func (f *finalCIFixture) run(ctx context.Context) (Outcome, error) {
 		}
 	})}
 	runtime.Bind()
-	e.fixDecisions = nil // Isolate the CI lifecycle from PR discussion and native reconciliation.
 	e.BeforeLeaf = func(_ context.Context, r Request) (Request, error) { f.native.prepared[r.ID]++; return r, nil }
 	e.AfterLeaf = nil
 	return e.Execute(ctx, f.request())

@@ -1131,7 +1131,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	if request.Invocation.Skill == fixOwner && e.fixDecisions != nil {
+	if request.Invocation.Skill == fixOwner && e.fixDecisions != nil && needsFixConstraints(request, prefix, tasks) {
 		entry, err := e.fixDecisions(ctx, request, nil)
 		if err != nil {
 			return entry, err

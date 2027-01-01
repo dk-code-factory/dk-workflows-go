@@ -88,6 +88,10 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 		runtime.API = issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
 			checks, runs, jobs := fixtureRound(f.tip, ciAttempt, false)
 			switch {
+			case strings.Contains(path, "/comments?") || strings.Contains(path, "/reviews?"):
+				return []any{}, nil
+			case path == "graphql" && strings.Contains(value.String(body["query"]), "reviewThreads"):
+				return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": runtime.PR, "headRefOid": f.tip, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
 			case strings.Contains(path, "/check-runs?"):
 				return value.Map{"total_count": len(checks), "check_runs": checks}, nil
 			case strings.HasPrefix(path, "repos/o/r/actions/runs?"):
@@ -105,7 +109,7 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 		}
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return AssignmentReader(f.runtime, name) }
 		worker.ToolsContext = func(ctx context.Context, r Request) ([]agents.Tool, error) {
-			return runtime.RepositoryToolsContext(ctx, true, r)
+			return runtime.RepositoryToolsContext(ctx, r.Role == "implementation", r)
 		}
 		worker.OnPrepared = func(r Request, _ agents.AgentConfig, _ string) error {
 			if r.ID == a.leaf {
@@ -120,6 +124,9 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 				return agents.Response{}, e
 			}
 			report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"offline-source"}, "summary": "bounded semantic result"}
+			if strings.HasSuffix(value.String(payload["assignment"]), "/decisions-requirements/reconcile") {
+				report["decisions"], report["open_questions"] = []any{}, []any{}
+			}
 			switch payload["role"] {
 			case "repository-decision-plan-areas":
 				report["areas"] = []any{}
