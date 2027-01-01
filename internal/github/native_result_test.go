@@ -27,6 +27,17 @@ func init() {
 		if err = os.WriteFile(os.Getenv("DK_INITIAL_GH_INPUT"), raw, 0600); err != nil {
 			os.Exit(4)
 		}
+		if count := os.Getenv("DK_GH_RETRY_COUNT"); count != "" {
+			calls, _ := os.ReadFile(count)
+			if os.WriteFile(count, append(calls, 'x'), 0600) != nil {
+				os.Exit(8)
+			}
+			if len(calls) == 0 {
+				fmt.Fprint(os.Stderr, os.Getenv("DK_GH_FIRST_ERROR"))
+				fmt.Print("partial")
+				os.Exit(1)
+			}
+		}
 		if os.Getenv("DK_GH_STREAM") == "1" {
 			_, _ = os.Stdout.WriteString(strings.Repeat("x", 256<<10+1))
 			time.Sleep(15 * time.Second) // Simulate an upstream stall after overflow.
