@@ -1,5 +1,29 @@
 # Repository guidance and preferences
 
+## Inspect settings precedence
+
+Run `config scope` to see which repository, parent and user keys supply
+settings, in descending priority. Include `--skill` to inspect the effective
+options and their sources. The command only reads settings.
+
+```sh
+dk-workflows config scope --directory "$checkout" --offline
+dk-workflows config scope --repository github.com/example/client --scope repo
+dk-workflows config scope --pr "$pr" --skill dk-workflows:dk-ci
+```
+
+With a checkout, the command uses the origin and a distinct upstream
+remote. Without a configured parent, it queries GitHub for the direct fork
+parent unless `--offline` is set. An unavailable lookup returns
+`parent_unavailable` and omits the parent. Pass `--upstream` to specify it.
+An explicit repository ignores ambient remotes. With no origin, the
+checkout path supplies the local identity.
+
+A PR requires a live read. The head repository takes precedence over
+the base, with one key for a same-repository PR. A missing head repository
+blocks inspection. This inspection does not change the base repository
+used for operations or the service's permission checks.
+
 ## Inspect instruction sources
 
 Run these commands from the checkout or supply `--directory` or `--checkout`.
