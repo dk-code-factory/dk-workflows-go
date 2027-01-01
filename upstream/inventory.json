@@ -3301,7 +3301,9 @@
         "internal/workflow.TestApproverOverride",
         "internal/github.TestRequestedReviewersPages",
         "internal/workflow.TestBundledCompatibility",
-        "internal/workflow.TestManagedApprovers"
+        "internal/workflow.TestManagedApprovers",
+        "internal/workflow.TestFixReviewAuthority",
+        "internal/workflow.TestFeedbackFinalizersRecoverReviewRequest"
       ],
       "defaults": "codex/skills/dk-pr-approvers/config.json",
       "goImplementation": [
@@ -3309,13 +3311,15 @@
         "internal/github/approvers.go",
         "internal/workflow/general_publication.go",
         "internal/workflow/handlers.go",
-        "internal/workflow/pr_decisions.go"
+        "internal/workflow/pr_decisions.go",
+        "internal/workflow/fix_reviews.go",
+        "internal/workflow/feedback_publication.go"
       ],
-      "issue": 597,
-      "scope": "Exact publisher overrides and paginated target discovery. Managed custom roles and instructions select eligible recipients with retained receipt verification and live evidence rechecks. Fix publisher integration remains.",
+      "issue": 600,
+      "scope": "Exact overrides and paginated read-only discovery with target ownership and path history. Managed custom selections require eligible recipients and original native evidence. Selected fix publishers recheck authority and recover retained review requests before any fresh selection.",
       "skill": "dk-workflows:dk-pr-approvers",
       "source_sha256": "14c4191a8384e1c5d8ccaa425a8f1e733ac9303039cdc3f092569d784843338e",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

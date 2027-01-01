@@ -154,6 +154,9 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 		value.Map{"skill": "dk-workflows:dk-pr-feedback-reply"},
 		value.Map{"skill": "dk-workflows:dk-pr-publish"},
 	})
+	// Reply and metadata tests isolate their own effects from review requests.
+	fixOptions := value.Obj(value.Obj(value.Obj(x.f.iterationOptions["routes"])["own_pr"])["options"])
+	fixOptions["permissions"] = value.Map{"request_review": false}
 	previous := x.f.semanticReport
 	x.f.semanticReport = func(id string, report value.Map) value.Map {
 		if previous != nil {

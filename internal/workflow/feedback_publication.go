@@ -354,6 +354,15 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 		}
 		results = append(results, result)
 	}
+	if request.selectedFinalizer {
+		receipt, err := r.publishFixReviews(ctx, request, pin.Pull)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if receipt != nil {
+			results = append(results, receipt)
+		}
+	}
 	return complete(request, value.Map{"publications": results, "residual_races": []any{"GitHub reply, metadata and thread mutations do not have atomic current-head preconditions; journal pre/post reads detect observed drift"}}), nil
 }
 

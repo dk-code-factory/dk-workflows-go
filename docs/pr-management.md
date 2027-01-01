@@ -48,6 +48,25 @@ recipients can be supplied directly without a selection digest. Both routes
 require existing permission and identity checks. Pending operations reconcile
 against their retained recipients, even when a reviewer has already responded.
 
+## Review requests after a managed PR fix
+
+A selected `dk-pr-publish` finalizer checks the fix workflow's
+`permissions.request_review` and the service's `request_reviews` permission.
+The original development input can further restrict publication with
+`inputs.allow_review_requests: false`. To explicitly replace both recipient
+lists, set `inputs.review_recipients` on the original development request.
+
+```json
+{"review_recipients":{"reviewers":["alice"],"team_reviewers":[]}}
+```
+
+Otherwise the publisher resolves its own `review_requests` setting, then
+uses automatic discovery when that setting is null. Two empty lists skip
+the action. The controller checks the published revision, current access
+and the selection evidence before dispatch. Recovery checks the retained
+intent and timeline before considering another selection. Changing the
+settings cannot redirect a retained request.
+
 ## Standalone descriptions
 
 Run the `dk-workflows:dk-pr-description` skill with a canonical open PR and
