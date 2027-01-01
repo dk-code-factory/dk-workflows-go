@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -281,4 +282,43 @@ func rawSeriesTrailerBlock(ctx context.Context, directory, message string) (stri
 		return "", errors.New("native trailer paragraph missing")
 	}
 	return strings.Join(lines[first:last+1], "\n"), nil
+}
+
+// CheckMessages validates either one draft or a complete ancestor range.
+// Use the captured commit IDs for both content and diagnostics if HEAD moves.
+func CheckMessages(ctx context.Context, directory, file, base string, maximum int) (int, error) {
+	if (file == "") == (base == "") {
+		return 0, errors.New("choose exactly one of --file or --base")
+	}
+	var issues []string
+	count := 1
+	if file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return 0, err
+		}
+		issues, err = MessageLines(string(data), file, maximum)
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		series, err := Series(ctx, directory, base, "HEAD")
+		if err != nil {
+			return 0, err
+		}
+		commits := value.List(series["commits"])
+		count = len(commits)
+		for _, row := range commits {
+			commit := value.Obj(row)
+			problems, err := MessageLines(value.String(commit["message"]), value.String(commit["commit"])[:12], maximum)
+			if err != nil {
+				return 0, err
+			}
+			issues = append(issues, problems...)
+		}
+	}
+	if len(issues) > 0 {
+		return count, errors.New(strings.Join(issues, "\n"))
+	}
+	return count, nil
 }

@@ -188,3 +188,20 @@ Include at least one validation result or limitation. Return `prose_cleanup`
 with the assigned `baseline` and `head`, plus an existing `output` commit
 whose tree matches the current committed tree. Preserve protected examples,
 links and identifiers. Report unavailable ASD-STE100 references explicitly.
+
+## Checking message length
+
+```sh
+dk-workflows commit check --file ./draft.txt --cwd .
+dk-workflows commit check --base origin/main --directory . --max-length 72
+```
+
+Choose one UTF-8 file or an exclusive ancestor of HEAD. The branch check
+requires complete history and a nonempty range. It reports all violations
+with 12-character commit IDs, one-based line numbers and Unicode character
+counts. A failure exits nonzero without changing the checkout.
+
+The command reads the effective `dk-commit-message` settings for the checkout,
+including `--pr`, `--repository` and `--upstream` context. Pass `--options`
+for invocation-local JSON. An explicit positive `--max-length` overrides
+`max_line_length` for that invocation.

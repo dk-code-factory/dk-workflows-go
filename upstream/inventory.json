@@ -1125,17 +1125,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers"
+        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers",
+        "internal/gitstate.TestCheckMessages"
       ],
       "goImplementation": [
         "internal/gitstate/series.go"
       ],
-      "issue": 260,
+      "issue": 404,
       "kind": "runtime",
       "path": "runtime/shared/commit_message_lines.py",
-      "scope": "Unicode line limits and full-series commit capture; source CLI flags are different.",
+      "scope": "Check a UTF-8 draft or complete ancestor range with configured and explicit limits, Unicode line numbering, aggregate diagnostics and a nonzero failure exit.",
       "source_sha256": "77a62e487140587ac19026d6d26098f7276d7c1e74817ce23af03d8e88f3f13e",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "git",
         "overlong_lines",
