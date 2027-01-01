@@ -283,3 +283,18 @@ and original task reference. It must still check applicability and follow
 newer direct instructions. Historical evidence grants no action permissions.
 Private quotations cannot serve as publication sources. A changed source,
 a different PR or an unresolved earlier report makes the quotation ineligible.
+
+### Answering a decision question
+
+A blocked managed run exposes `pr_decision_questions` in its private status.
+For the relevant stage, read all listed questions. Call `answer_workflow`
+with the run ID, the exact `question` and `governing` values, the original
+user statement in `statement` and its verbatim answer excerpt in
+`interpretation`. Omit `permit`. The same answer is idempotent and a
+different answer cannot overwrite it.
+
+Call `resume_workflow` separately with the original ID and `retry:true`
+for the blocked stage. The reviewer receives only the excerpt and questions.
+The workflow checks the original native receipt and current evidence. A
+changed PR or governing context requires fresh assessment and can prompt
+another question. All prior action limits and permissions still apply.

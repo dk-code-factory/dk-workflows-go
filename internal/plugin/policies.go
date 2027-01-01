@@ -35,6 +35,9 @@ func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (val
 		return nil, errors.New("workflow owner is active or unavailable; inspect status before answering")
 	}
 	defer unlock()
+	if strings.HasPrefix(a.Question, "pr-decision-") {
+		return m.answerDecision(ctx, id, a)
+	}
 	if strings.HasPrefix(a.Question, "configuration-") {
 		return m.answerConfiguration(ctx, id, a)
 	}
