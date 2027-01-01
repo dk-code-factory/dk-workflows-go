@@ -150,19 +150,15 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		template := value.Obj(next("assessment")["definition"])
 		template["skill_identity"] = "dk-workflows:dk-alternatives-review"
 		initial := filepath.Join(dir, "original-pr")
-		if legacyOwner == reviewOwner {
-			if err := storage.Write(initial, value.Map{"headRefOid": pin, "body": "original"}); err != nil {
-				t.Fatal(err)
-			}
-			value.Obj(template["inputs"])["alternatives_current_pr"] = initial
+		if err := storage.Write(initial, value.Map{"headRefOid": pin, "body": "original"}); err != nil {
+			t.Fatal(err)
 		}
+		value.Obj(template["inputs"])["alternatives_current_pr"] = initial
 		start := value.Map{"skill": legacyOwner, "kind": "alternatives", "stage": "assessment", "definition": template}
 		finish(start, value.Map{"complete": true, "required": true, "reason": "compare API", "evidence": []any{"tree"}})
 		run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "later")
 		value.Obj(template["git"])["head"] = "HEAD"
-		if legacyOwner == reviewOwner {
-			value.Obj(template["inputs"])["alternatives_current_pr"] = filepath.Join(dir, "missing-replacement")
-		}
+		value.Obj(template["inputs"])["alternatives_current_pr"] = filepath.Join(dir, "missing-replacement")
 		perform := func(stage string, report value.Map) {
 			t.Helper()
 			plan, err := LegacyPlan(ctx, s, legacyOwner)
@@ -180,10 +176,7 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		perform("comparison", legacyComparison())
 		perform("selection", value.Map{"mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "quality"}})
 		metadata := filepath.Join(dir, "metadata")
-		metadataHead := pin
-		if legacyOwner == reviewOwner {
-			metadataHead = run("rev-parse", "HEAD")
-		}
+		metadataHead := run("rev-parse", "HEAD")
 		if err := storage.Write(metadata, value.Map{"body": "body", "headRefOid": metadataHead}); err != nil {
 			t.Fatal(err)
 		}
@@ -197,6 +190,27 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		plan, err := LegacyPlan(ctx, s, legacyOwner)
 		if err != nil || plan["outcome"] != expected || plan["required_changes"] != "revise API" {
 			t.Fatal(plan, err)
+		}
+		if legacyOwner == fixOwner {
+			settings, err := (config.Loader{Locations: loc}).Effective(fixOwner, "github.com/owner/repo", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy := value.Obj(settings.Options["alternatives"])
+			ok, err := CheckedLegacyPlan(ctx, s, fixOwner, policy)
+			if err != nil || ok["selected_approach"] != "pr" || ok["initial_alignment"] != "mismatch" || ok["release_reviewers"] != true {
+				t.Fatal(ok, err)
+			}
+			for stage, patch := range map[string]value.Map{
+				"assessment": {"review_skill": "other:review"},
+				"comparison": {"scoring": value.Map{"profile": "custom", "custom_prompt": "new scoring"}},
+				"selection":  {"auto_pick": value.Map{"prompt": "new choice"}},
+			} {
+				blocked, err := CheckedLegacyPlan(ctx, s, fixOwner, value.Merge(policy, patch))
+				if err != nil || blocked["outcome"] != "reassessment_required" || blocked["release_reviewers"] != false || blocked["stage"] != stage {
+					t.Fatal(stage, blocked, err)
+				}
+			}
 		}
 		return
 	}

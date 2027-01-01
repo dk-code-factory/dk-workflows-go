@@ -14,7 +14,7 @@ import (
 // store to the review workflow or to its GitHub client.
 type AssessedController interface {
 	AdmitLegacy(context.Context, *Store, value.Map, Capture) error
-	Governing(context.Context, *Store, string) (value.Map, error)
+	Governing(context.Context, *Store, string, value.Map) (value.Map, error)
 	Plan(context.Context, string, value.Map) (value.Map, error)
 	Validate(context.Context, value.Map, Capture, value.Map, value.Map) error
 }

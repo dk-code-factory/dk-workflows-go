@@ -54,7 +54,7 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 	if !ok {
 		return nil, errors.New("PR task requires an alternatives controller")
 	}
-	plan, err := controller.Governing(ctx, s, owner)
+	plan, err := controller.Governing(ctx, s, owner, value.Obj(settings.Options["alternatives"]))
 	if err != nil {
 		return nil, err
 	}

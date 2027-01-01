@@ -96,13 +96,13 @@ func (Controller) Validate(ctx context.Context, item value.Map, c tasks.Capture,
 	return errors.New("unknown assessed stage")
 }
 
-func (Controller) Governing(ctx context.Context, store *tasks.Store, consumer string) (value.Map, error) {
+func (Controller) Governing(ctx context.Context, store *tasks.Store, consumer string, policy value.Map) (value.Map, error) {
 	route, err := store.AlternativeHistory("", consumer)
 	if err != nil {
 		return nil, err
 	}
 	if value.Obj(route["route"])["kind"] == "alternatives" {
-		return LegacyPlan(ctx, store, consumer)
+		return CheckedLegacyPlan(ctx, store, consumer, policy)
 	}
 	return AssessedPlan(ctx, store, consumer)
 }

@@ -731,17 +731,21 @@
       "acceptanceTests": [
         "internal/alternatives.TestManagedWholeProblem",
         "internal/tasks.TestReassessmentSupersessionAndEvidence",
-        "internal/alternatives.TestManagedAssessedStages"
+        "internal/alternatives.TestManagedAssessedStages",
+        "internal/tasks.TestInitialReviewMetadata",
+        "internal/tasks.TestTaskReassessmentBudgetAndReplay"
       ],
       "goImplementation": [
         "internal/tasks/legacy_alternatives.go",
         "internal/tasks/reassessment.go",
-        "internal/tasks/alternatives_handoff.go"
+        "internal/tasks/alternatives_handoff.go",
+        "internal/alternatives/legacy.go",
+        "internal/alternatives/controller.go"
       ],
-      "issue": 257,
+      "issue": 502,
       "kind": "runtime",
       "path": "runtime/fix_alternatives.py",
-      "scope": "Original fix reassessment receipts and enforced PR design inputs for fix tasks and completion. Initial fix assignments retain original Git revisions and required changes.",
+      "scope": "Fix assignments retain initial Git and PR metadata. Handoff checks current reviewer, scoring, selection and original dependencies. Explicit reassessment replay for managed stages still needs verification.",
       "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
       "status": "partial",
       "symbols": [
