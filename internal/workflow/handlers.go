@@ -440,10 +440,18 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 
 // WaitCI observes only. It never schedules repair or requests a rerun.
 func (r *Runtime) WaitCI(ctx context.Context, head, rerun string, options value.Map, retry bool, progress func(value.Map)) (value.Map, error) {
+	return r.WaitCIWithFlakes(ctx, head, rerun, options, nil, retry, progress)
+}
+func (r *Runtime) WaitCIWithFlakes(ctx context.Context, head, rerun string, options, flakes value.Map, retry bool, progress func(value.Map)) (value.Map, error) {
+	if flakes != nil {
+		if _, err := r.Engine.Config.Effective(ciFlakesSkill, r.Repository, r.Engine.Upstream, flakes); err != nil {
+			return nil, err
+		}
+	}
 	if !publicationSHA.MatchString(head) {
 		return nil, errors.New("CI wait requires a full lowercase head SHA")
 	}
-	request := Request{ID: "ci-wait", policyRoot: "ci-wait", Inputs: value.Map{"head": head, "retry_denied": retry}, Invocation: config.Invocation{Skill: "dk-workflows:dk-ci", Options: options}}
+	request := Request{flakeOptions: flakes, ID: "ci-wait", policyRoot: "ci-wait", Inputs: value.Map{"head": head, "retry_denied": retry}, Invocation: config.Invocation{Skill: "dk-workflows:dk-ci", Options: options}}
 	out, err := r.pollCI(ctx, request, false, rerun, progress)
 	report := value.Obj(out.Report["ci"])
 	if report == nil {
@@ -499,7 +507,12 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {
 		verified, verifyErr := ci.Classify(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, func(call context.Context) (value.Map, error) {
-			return r.evidenceReader().observeRoundFlakes(call, request, pin, result)
+			reader := r.evidenceReader()
+			primary, err := reader.observeRoundFlakes(call, request, pin, result)
+			if err != nil || primary != nil {
+				return primary, err
+			}
+			return reader.learnPRFlakes(call, request, pin, result)
 		})
 		if verified != nil {
 			decision = verified
@@ -507,6 +520,11 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 		if verifyErr != nil {
 			decision["flake_evidence_blocker"] = verifyErr.Error()
 		}
+	}
+	if decision["result"] == "success" {
+		_, _ = ci.Classify(ctx, waitOptions.ClassificationTimeout, nil, func(call context.Context) (value.Map, error) {
+			return r.evidenceReader().learnPRFlakes(call, request, pin, result)
+		})
 	}
 	if decision["result"] == "timeout" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")

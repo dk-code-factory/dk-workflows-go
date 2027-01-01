@@ -39,6 +39,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	flakeOptions                     value.Map
 	incomingResults                  []Outcome
 	assessedCheck                    func(context.Context) error
 	incomingParent                   *config.Invocation

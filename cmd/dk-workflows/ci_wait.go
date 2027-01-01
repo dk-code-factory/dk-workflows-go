@@ -57,6 +57,7 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 	head := flags.String("head", "", "full pinned commit SHA")
 	upstream := flags.String("upstream", "", "inherited repository identity")
 	options := flags.String("options", "", "invocation-local CI options JSON")
+	flakeOptions := flags.String("flake-options", "", "invocation-local flake discovery options JSON file")
 	rerun := flags.String("rerun-operation", "", "verified rerun operation file")
 	retry := flags.Bool("retry-denied", false, "retry after repairing read access")
 	fields := map[string]string{"timeout": "timeout_seconds", "interval": "poll_interval_seconds", "classification-timeout": "classification_timeout_seconds", "no-checks-grace": "no_checks_grace_seconds", "pending-extension": "pending_extension_seconds", "max-pending-extensions": "max_pending_extensions"}
@@ -86,7 +87,11 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 	host, _, _ := strings.Cut(repository, "/")
 	r := workflow.Runtime{Engine: &workflow.Engine{Config: config.Loader{Locations: loc}, Repository: repository, Upstream: parent}, API: github.CLI{Host: host, Directory: *dir}, Directory: *dir, Locations: loc, Repository: repository, PR: url}
 	progress := json.NewEncoder(diagnostics)
-	report, err := r.WaitCI(ctx, *head, *rerun, settings, *retry, func(event value.Map) { _ = progress.Encode(event) })
+	flakes, err := read(*flakeOptions)
+	if err != nil {
+		return err
+	}
+	report, err := r.WaitCIWithFlakes(ctx, *head, *rerun, settings, flakes, *retry, func(event value.Map) { _ = progress.Encode(event) })
 	if report != nil {
 		if writeErr := emit(out, report); writeErr != nil {
 			return writeErr

@@ -26,6 +26,7 @@ type FlakeJob struct {
 }
 
 type FlakeStep struct {
+	Name       string
 	Number     int
 	Conclusion string
 	Log        []byte
@@ -151,7 +152,7 @@ func flakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID
 			}
 			continue
 		}
-		result.Steps = append(result.Steps, FlakeStep{Number: number, Conclusion: conclusion, Log: log})
+		result.Steps = append(result.Steps, FlakeStep{Name: value.String(step["name"]), Number: number, Conclusion: conclusion, Log: log})
 	}
 	if len(result.Steps) == 0 || result.Conclusion == "failure" && failed == 0 {
 		return FlakeJob{}, errors.New("attempt job has no complete relevant steps")
