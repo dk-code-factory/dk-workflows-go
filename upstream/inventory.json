@@ -3331,7 +3331,10 @@
         "internal/workflow.TestCleanupCoverage",
         "internal/workflow.TestScopedCleanupPolicy",
         "internal/gitstate.TestInspectSeriesMergeHistory",
-        "internal/workflow.TestFeedbackFinalizersScopedCodeAndFeedbackRefresh"
+        "internal/workflow.TestFeedbackFinalizersScopedCodeAndFeedbackRefresh",
+        "internal/workflow.TestRewritePassLimit",
+        "internal/workflow.TestRewritePassDisposition",
+        "internal/workflow.TestCommitControllerPlanningReferenceRecoveryKeepsNativeIdentity"
       ],
       "defaults": "codex/skills/dk-commit-split/config.json",
       "goImplementation": [
@@ -3339,13 +3342,16 @@
         "internal/gitstate/commit_rewrite.go",
         "internal/workflow/cleanup.go",
         "internal/gitstate/cleanup.go",
-        "internal/workflow/feedback_finalizers.go"
+        "internal/workflow/feedback_finalizers.go",
+        "internal/workflow/rewrite_pass.go",
+        "internal/gitstate/rewrite_pass.go",
+        "internal/gitstate/commit_preparation_recovery.go"
       ],
-      "issue": 652,
-      "scope": "Managed no-op assessment with parent and final patches, local cleanup policy, per-commit reasons, identity mapping and independent verification. Separately authorized linear rewrite with attribution and trailer checks. Multi-pass rewrite reassessment remains outstanding.",
+      "issue": 654,
+      "scope": "Managed full-series assessment, scoped policy and per-parent evidence, ordered boundary reasons, bounded native proposal revisions and recovery, separately authorized splits and grouped linear rewrites preserving tree, author, trailers and mapping. Unsafe merge topology changes block.",
       "skill": "dk-workflows:dk-commit-split",
       "source_sha256": "fec3f944e12bf747dbe854adc7b08987c0f844ebb4fdcbb8e994cbabd708af58",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

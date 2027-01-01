@@ -24,6 +24,7 @@ type CommitGroup struct {
 	Message string   `json:"message"`
 }
 type CommitScope struct {
+	RewritePasses         []value.Map
 	PolicyProof           *CommitPolicyProof
 	Implementation        value.Map
 	Task, Base, Governing string
@@ -37,6 +38,7 @@ type CommitScope struct {
 	AssessmentCompletion *tasks.CommitAssessmentCompletion
 }
 type CommitPlan struct {
+	RewritePasses       []value.Map        `json:"rewrite_passes,omitempty"`
 	PolicyProof         *CommitPolicyProof `json:"policy_proof,omitempty"`
 	Implementation      value.Map          `json:"implementation,omitempty"`
 	Assessment          value.Map          `json:"assessment,omitempty"`

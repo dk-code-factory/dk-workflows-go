@@ -263,14 +263,8 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return errors.New("commit assessment has unresolved concerns")
 		}
 		if raw, ok := report["rewrite_groups"]; ok {
-			data, e := json.Marshal(raw)
+			proposal, e := gitstate.RewriteProposal(raw)
 			if e != nil {
-				return e
-			}
-			d := json.NewDecoder(bytes.NewReader(data))
-			d.DisallowUnknownFields()
-			var proposal []gitstate.RewriteGroup
-			if e = d.Decode(&proposal); e != nil {
 				return e
 			}
 			if len(proposal) > 0 {
@@ -317,7 +311,13 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
-	preview := gitstate.CommitPlan{PolicyProof: scope.PolicyProof, Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion,
+	if len(rewrite) > 0 {
+		rewrite, scope.RewritePasses, e = r.reviewRewrite(ctx, request, scope, inputs, rewrite)
+		if e != nil {
+			return plan, e
+		}
+	}
+	preview := gitstate.CommitPlan{RewritePasses: scope.RewritePasses, PolicyProof: scope.PolicyProof, Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion,
 		Task: scope.Task, Base: base, Governing: governing, Rules: rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, RewriteGroups: rewrite}
 	if len(rewrite) > 0 {
 		preview.Groups = []gitstate.CommitGroup{}
