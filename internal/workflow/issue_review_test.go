@@ -61,7 +61,7 @@ func TestIssueReviewRecovery(t *testing.T) {
 	report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"assertion at x_test.go:4"}, "regression_tests": []any{"x_test.go"}}
 	ref := receipt(f.id+"/implementation", report)
 	review := receipt(f.id+"/issue-review", report)
-	before := gitstate.WorkspaceSnapshot{Head: "pinned"}
+	before := gitstate.WorkspaceSnapshot{Head: "pinned", Files: map[string]gitstate.FileState{"x_test.go": {Kind: "file"}}}
 	row := value.Map{"id": f.id, "snapshot": value.MustDigest(before), "paths": []any{"x_test.go"}, "implementation": ref, "review": review, "findings": []any{"missing coverage"}, "validation": results, "outcome": Outcome{ID: f.id + "/implementation", Complete: true, NativeEvidence: ref}}
 	save := func() {
 		if err := f.control.PolicyControl(ctx, func(m value.Map) error { m[issueRounds] = []any{row}; return nil }); err != nil {
@@ -100,7 +100,7 @@ func TestIssueReviewRequiresRegression(t *testing.T) {
 	t.Parallel()
 	paths := []string{"regression_test.go"}
 	report := value.Map{"complete": true, "evidence": []any{"case"}, "findings": []any{}}
-	for _, tests := range []any{nil, []any{}, []any{"foreign.go"}, []any{""}} {
+	for _, tests := range []any{nil, []any{}, []any{"foreign.go"}, []any{""}, []any{" regression_test.go"}, []any{"regression_test.go", "regression_test.go"}} {
 		report["regression_tests"] = tests
 		if issueReviewReport(report, paths) == nil {
 			t.Fatal(tests)

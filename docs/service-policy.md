@@ -131,9 +131,17 @@ MCP operations are `service_maintenance`, `service_emergency`,
 For polled issues the service checks `edit_code` and `validate` before
 implementation. Each candidate needs owned changes and an independent
 read-only review against the investigation criteria. The reviewer must
-identify regression tests among the changed paths. The controller checks
-path membership and the independent receipt. The reviewer judges whether
-the tests cover the defect.
+identify distinct regression test files among the owned regular files.
+For the seven Alternator clients the controller compares the file contents
+with the original Git tree and the reviewed snapshot. It lists candidates
+using each client's test locations and declaration syntax and repeats
+these checks when verifying the review receipt. A deletion, mode-only
+change or documentation example cannot supply a test file. A new test
+framework may need a corresponding change to the client rules.
+
+The candidate list is a source filter. The reviewer judges whether a test
+actually exercises the defect. Only validation results establish execution.
+If no candidate covers the defect, report a finding for the repair round.
 
 The controller runs selected local tests or the registered suite when the
 accepted profile permits local execution. CI-only work carries pending CI
