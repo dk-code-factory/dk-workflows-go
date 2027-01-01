@@ -239,3 +239,19 @@ Language review stops at the first unchanged pass or the configured limit.
 The controller checks original receipts and reads the PR again before
 acceptance. Changed evidence requires a refresh. Open questions block completion.
 These reports stay private. Reconciliation alone never edits the PR.
+
+To prepare a Decisions edit, supply `inputs.public_decisions` as an array of
+exact entries from the private `pr_decisions` result. Select only public
+settled or conditional agreements. Each source must refer to the PR or its
+discussion. A private assignment cannot serve as a publication source.
+Reconciliation checks the selected entries against its current result.
+The proposal appends before any nested headings, preserving existing entries.
+Setting `inputs.authorize_decision_rewrite` to true replaces the entire section
+content, including its subsections.
+
+Review the complete `proposed_publication` for meaning, conditions and privacy
+before supplying it unchanged as `inputs.publication` on a separate explicit
+`dk-pr-publish` run. The publisher reconstructs the edit from current sources,
+checks the discussion digest and PR metadata, and uses the normal edit journal.
+Only the body field goes to GitHub. Resume the same publication run after an
+uncertain response so the journal can check whether the edit was applied.

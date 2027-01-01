@@ -30,7 +30,10 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 			return "", errors.New("partition requires explicit approval of a concrete plan")
 		}
 	case "edit-pr":
-		specific = []string{"fields", "description_context"}
+		specific = []string{"fields", "description_context", "decision_edit"}
+		if _, ok := raw["decision_edit"]; ok && (value.Obj(raw["decision_edit"]) == nil || !value.Text(raw["description_context"])) {
+			return "", errors.New("decision publication requires a bounded edit and description context")
+		}
 		if d, ok := raw["description_context"]; ok && !value.Text(d) {
 			return "", errors.New("description context required")
 		}
@@ -215,6 +218,11 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 			}
 			if kind == "edit-pr" && !verified && a["description_context"] != nil && a["description_context"] != descriptionContext(pin.Pull) {
 				return errors.New("PR metadata changed after drafting")
+			}
+			if kind == "edit-pr" && !verified && a["decision_edit"] != nil {
+				if err := r.checkDecisionEdit(call, pin.Pull, a); err != nil {
+					return err
+				}
 			}
 			if pin.Pull.Head != a["head"] || pin.Pull.Base != a["base"] || pin.Pull.BaseTip != a["target"] {
 				return errors.New("reviewed PR head, base or target changed before publication")
