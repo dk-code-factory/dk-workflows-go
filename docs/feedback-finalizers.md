@@ -90,7 +90,9 @@ Both commands are read-only. Keep inspection results private because they
 include journal paths. Inspection returns source references, finding IDs,
 revision and commit evidence, and a context digest. Pass an input file
 containing `{"full_commits":true}` to inspect complete PR membership.
-A commit link in ordinary prose cannot establish the age of a request.
+The inspection lists same-host commit links in `linkedCommits` and shows
+ancestry counts for candidates in the PR. A link alone cannot establish
+the age of a request.
 
 For planning, use the returned head and context. Independently verify each
 finding on that head. For example, a request from an issue comment with no
@@ -123,7 +125,10 @@ Include every equivalent substantive request and operation path. Select a
 `findingId` for each multi-finding source. Name the latest substantive
 request by its reference or operation path. The planner computes age from
 commit ancestry and verified receipts. It gives pending recovery priority
-over new requests. A resolved source or a disposition of `fixed`, `rejected`,
+over new requests. An unrelated pending reviewer invitation allows inline
+replies. A new review requires the publisher to revalidate the recorded
+no-resend decision against GitHub. An equivalent pending intent always
+requires recovery. A resolved source or a disposition of `fixed`, `rejected`,
 `uncertain`, `accepted` or `deferred` is excluded.
 
 The planner uses the effective PR review permissions. It prefers an open

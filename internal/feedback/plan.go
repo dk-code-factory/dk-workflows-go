@@ -125,11 +125,14 @@ func (i Inspection) route(f finding, out value.Map, reply, post bool) (string, e
 	if !refs[f.Source] {
 		return "", errors.New("original finding required")
 	}
+	open := destination.ID != 0
+	inline := open && reply
 	pending := []string{}
 	matched := 0
 	for _, op := range i.Operations {
 		equivalent := slices.Contains(f.Operations, op.Path)
-		if op.Status == "pending" || equivalent && op.Status == "prepared" {
+		allowed := op.Kind == "request-review" && ((inline && op.InlineUnblocked) || (!inline && op.ReviewUnblocked))
+		if equivalent && op.Status != "verified" && op.Status != "not_applied" || op.Status == "pending" && !allowed {
 			pending = append(pending, op.Path)
 		}
 		if !equivalent {
@@ -174,8 +177,7 @@ func (i Inspection) route(f finding, out value.Map, reply, post bool) (string, e
 		out["newCommits"] = 0
 		return "recent_request", nil
 	}
-	open := destination.ID != 0
-	inline := open && reply
+
 	if unknown && c == nil {
 		return "uncertain_age", nil
 	}

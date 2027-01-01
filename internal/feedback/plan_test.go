@@ -13,7 +13,7 @@ import (
 
 func TestFollowupPlan(t *testing.T) {
 	t.Parallel()
-	for mode, want := range map[string]string{"moved": "eligible", "fallback": "review_candidate", "review": "review_candidate", "resolved": "excluded", "uncertain": "excluded", "unverified": "error", "unknown": "uncertain_age", "covered": "covered_request", "current": "recent_request", "current op": "recent_request", "pending": "recover_required", "prepared": "recover_required", "missing op": "error", "not applied": "error", "stale": "error", "spoof": "error", "identity": "error", "permissions": "publication_blocked", "thread blocked": "covered_request", "location": "location_required", "coverage": "coverage_required", "foreign": "error", "latest unknown": "covered_request", "superseded": "eligible", "incomplete": "error", "duplicate": "error"} {
+	for mode, want := range map[string]string{"pending reviewer inline": "eligible", "pending reviewer post": "recover_required", "unblocked post": "review_candidate", "equivalent pending": "recover_required", "moved": "eligible", "fallback": "review_candidate", "review": "review_candidate", "resolved": "excluded", "uncertain": "excluded", "unverified": "error", "unknown": "uncertain_age", "covered": "covered_request", "current": "recent_request", "current op": "recent_request", "pending": "recover_required", "prepared": "recover_required", "missing op": "error", "not applied": "error", "stale": "error", "spoof": "error", "identity": "error", "permissions": "publication_blocked", "thread blocked": "covered_request", "location": "location_required", "coverage": "coverage_required", "foreign": "error", "latest unknown": "covered_request", "superseded": "eligible", "incomplete": "error", "duplicate": "error"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			head, old, pr := strings.Repeat("a", 40), strings.Repeat("b", 40), "https://github.com/o/r/pull/1"
@@ -28,6 +28,14 @@ func TestFollowupPlan(t *testing.T) {
 			coverage := value.Map{"openThreads": []any{}, "currentRequests": []any{}, "evidence": "checked every reply"}
 			f := value.Map{"key": "A", "source": "review", "disposition": "confirmed", "evidence": "reproduced", "requests": []any{first}, "latestRequest": "review", "coverage": coverage, "correction": "fix bounds", "location": value.Map{"path": "a.go", "line": 1, "side": "RIGHT"}}
 			switch mode {
+			case "pending reviewer inline", "pending reviewer post", "unblocked post", "equivalent pending":
+				i.Operations = []Operation{{Path: "reviewer", Kind: "request-review", Status: "pending", InlineUnblocked: true, ReviewUnblocked: mode == "unblocked post" || mode == "equivalent pending"}}
+				if mode == "pending reviewer inline" {
+					f["requests"] = []any{first, value.Map{"reference": "comment"}}
+				}
+				if mode == "equivalent pending" {
+					f["operations"] = []any{"reviewer"}
+				}
 			case "uncertain":
 				f["disposition"] = "uncertain"
 			case "unverified":
@@ -142,13 +150,13 @@ func TestFollowupInspection(t *testing.T) {
 	if full["context"] != summary["context"] || summary["publicationAuthority"] != false || strings.Contains(fmt.Sprint(summary), "private content") || value.Obj(summary["commitEvidence"])["commits"] != nil || len(value.List(value.Obj(full["commitEvidence"])["commits"])) != 1 {
 		t.Fatal(summary, full)
 	}
-	if err := result.CheckJournal(journal); err != nil {
+	if err := result.CheckJournal(t.Context(), journal); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := journal.Prepare(t.Context(), "reply-inline", p.URL, value.Map{}, value.Map{"head": head}); err != nil {
 		t.Fatal(err)
 	}
-	if err := result.CheckJournal(journal); err == nil {
+	if err := result.CheckJournal(t.Context(), journal); err == nil {
 		t.Fatal("missed new publication intent")
 	}
 	discussion["head"] = base
@@ -177,5 +185,29 @@ func TestInlineCoverage(t *testing.T) {
 	d["threads"] = []any{}
 	if err := checkInlineCoverage(d); err == nil {
 		t.Fatal("accepted missing thread")
+	}
+}
+
+func TestFollowupLinkedCommits(t *testing.T) {
+	t.Parallel()
+	a, b, c := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	body := "https://github.com/o/r/commit/" + b + ". [link](https://github.com/o/r/pull/2/commits/" + a + "#file) https://github.com/o/r/commit/" + b + " https://example.com/o/r/commit/" + c
+	findings, err := github.ReviewAnchors(t.Context(), nil, github.Pull{Host: "github.com"}, value.Map{"comments": []any{value.Map{"id": 1, "body": body}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := "issuecomment-1"
+	if !value.Equal(findings.Sources[ref].LinkedCommits, []string{a, b}) || findings.Resolutions[ref][ref].Status != "unknown" {
+		t.Fatal(findings)
+	}
+	i := Inspection{ReviewFindings: findings, Head: c, History: github.ReviewHistory{Commits: []string{a, b, c}, NewCommits: map[string]int{a: 2, b: 1, c: 0}}}
+	summary := i.Report(false)
+	if !value.Equal(value.Obj(summary["commitEvidence"])["newCommits"], value.Map{a: 2, b: 1}) || summary["context"] != i.Report(true)["context"] {
+		t.Fatal(summary)
+	}
+	input := value.Map{"head": c, "context": summary["context"], "findings": []any{value.Map{"key": "one", "source": ref, "disposition": "confirmed", "evidence": "verified", "requests": []any{value.Map{"reference": ref}}, "latestRequest": ref}}}
+	out, err := i.Plan(input, true, true)
+	if err != nil || value.Obj(value.List(out["findings"])[0])["status"] != "uncertain_age" {
+		t.Fatal(out, err)
 	}
 }

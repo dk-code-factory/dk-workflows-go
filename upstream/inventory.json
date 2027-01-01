@@ -649,21 +649,26 @@
         "internal/feedback.TestFollowupInspection",
         "internal/feedback.TestFollowupPlan",
         "internal/workflow.TestFollowupRuntime",
-        "internal/workflow.TestIncomingFollowupEvidence"
+        "internal/workflow.TestIncomingFollowupEvidence",
+        "internal/feedback.TestFollowupLinkedCommits",
+        "internal/feedback.TestInlineCoverage",
+        "internal/publication.TestReviewDisposition"
       ],
       "goImplementation": [
         "internal/github/review_history.go",
         "internal/feedback/inspection.go",
         "internal/feedback/plan.go",
         "internal/workflow/followups.go",
-        "internal/workflow/incoming_followups.go"
+        "internal/workflow/incoming_followups.go",
+        "internal/github/review_anchors.go",
+        "internal/publication/review_recovery.go"
       ],
-      "issue": 259,
+      "issue": 486,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_followups.py",
-      "scope": "Stable PR ancestry, fresh discussion and journal inspection, private follow-up routes and changed-line checks. Incoming verification supplies equivalent requests. Public dispatch remains separate.",
+      "scope": "Stable PR ancestry with separate linked candidates, current discussion and journal evidence, per-finding age and equivalent requests, live reviewer recovery checks and permission-limited inline or changed-line proposals. Publication is separate.",
       "source_sha256": "b47dccb76141983975c1b82e7e16c6cc1cc57fad431e8203e81c77a08121a73a",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "local_history",
         "github_history",

@@ -14,12 +14,14 @@ import (
 )
 
 type Operation struct {
-	Path   string    `json:"path"`
-	Status string    `json:"status"`
-	Kind   string    `json:"kind"`
-	Head   string    `json:"head"`
-	Source value.Map `json:"source,omitempty"`
-	Digest string    `json:"sha256"`
+	InlineUnblocked bool      `json:"inlineUnblocked,omitempty"`
+	ReviewUnblocked bool      `json:"reviewUnblocked,omitempty"`
+	Path            string    `json:"path"`
+	Status          string    `json:"status"`
+	Kind            string    `json:"kind"`
+	Head            string    `json:"head"`
+	Source          value.Map `json:"source,omitempty"`
+	Digest          string    `json:"sha256"`
 }
 
 type Inspection struct {
@@ -41,6 +43,13 @@ func (i Inspection) Report(full bool) value.Map {
 		proof := value.Obj(result["commitEvidence"])
 		proof["count"] = len(i.History.Commits)
 		delete(proof, "commits")
+		ages := value.Map{}
+		for _, sha := range i.candidates() {
+			if n, ok := i.History.NewCommits[sha]; ok {
+				ages[sha] = n
+			}
+		}
+		proof["newCommits"] = ages
 	}
 	return result
 }
@@ -57,37 +66,18 @@ func Inspect(ctx context.Context, api github.API, p github.Pull, dir string, dis
 		return Inspection{}, err
 	}
 	result := Inspection{PR: p.URL, Head: p.Head, Base: p.Base, Target: p.BaseTip, Discussion: value.MustDigest(discussion), ReviewFindings: findings, Operations: []Operation{}}
-	var anchors []string
-	for _, items := range findings.Resolutions {
-		for _, item := range items {
-			if item.Anchor != "" {
-				anchors = append(anchors, item.Anchor)
-			}
-		}
-	}
-	for _, s := range findings.Sources {
-		if s.ReviewCommit != "" {
-			anchors = append(anchors, s.ReviewCommit)
-		}
-	}
-	result.Operations, err = readOperations(journal, p.URL)
+	result.Operations, err = readOperations(ctx, journal, p.URL)
 	if err != nil {
 		return Inspection{}, err
 	}
-	for _, op := range result.Operations {
-		if op.Head != "" {
-			anchors = append(anchors, op.Head)
-		}
-	}
-	slices.Sort(anchors)
-	result.History, err = github.ReviewCommits(ctx, api, p, dir, slices.Compact(anchors))
+	result.History, err = github.ReviewCommits(ctx, api, p, dir, result.candidates())
 	if err != nil {
 		return Inspection{}, err
 	}
 	return result, nil
 }
 
-func readOperations(journal publication.Journal, pr string) ([]Operation, error) {
+func readOperations(ctx context.Context, journal publication.Journal, pr string) ([]Operation, error) {
 	operations := []Operation{}
 	rows, err := journal.Operations(pr)
 	if err != nil {
@@ -102,14 +92,18 @@ func readOperations(journal publication.Journal, pr string) ([]Operation, error)
 		path := value.String(row["operation"])
 		delete(row, "operation")
 		op := Operation{Path: path, Kind: value.String(req["kind"]), Head: value.String(approved["head"]), Source: value.Obj(approved["source"]), Status: value.String(row["status"]), Digest: value.MustDigest(row)}
+		if op.Status == "pending" && op.Kind == "request-review" {
+			op.InlineUnblocked = !journal.Blocks(ctx, row, "reply-inline")
+			op.ReviewUnblocked = !journal.Blocks(ctx, row, "post-review")
+		}
 		operations = append(operations, op)
 	}
 
 	return operations, nil
 }
 
-func (i Inspection) CheckJournal(journal publication.Journal) error {
-	current, err := readOperations(journal, i.PR)
+func (i Inspection) CheckJournal(ctx context.Context, journal publication.Journal) error {
+	current, err := readOperations(ctx, journal, i.PR)
 	if err != nil {
 		return err
 	}
@@ -152,4 +146,28 @@ func checkInlineCoverage(discussion value.Map) error {
 		return errors.New("inline comment absent from thread history")
 	}
 	return nil
+}
+
+func (i Inspection) candidates() []string {
+	var anchors []string
+	for _, items := range i.Resolutions {
+		for _, item := range items {
+			if item.Anchor != "" {
+				anchors = append(anchors, item.Anchor)
+			}
+		}
+	}
+	for _, s := range i.Sources {
+		anchors = append(anchors, s.LinkedCommits...)
+		if s.ReviewCommit != "" {
+			anchors = append(anchors, s.ReviewCommit)
+		}
+	}
+	for _, op := range i.Operations {
+		if op.Head != "" {
+			anchors = append(anchors, op.Head)
+		}
+	}
+	slices.Sort(anchors)
+	return slices.Compact(anchors)
 }
