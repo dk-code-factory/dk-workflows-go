@@ -1700,7 +1700,15 @@
         "internal/publication.TestReviewRequestProvenance",
         "internal/publication.TestExplicitRetryReservations",
         "internal/publication.TestReviewDisposition",
-        "internal/github.TestNativeReadRetry"
+        "internal/github.TestNativeReadRetry",
+        "internal/publication.TestForkPreparationHistory",
+        "internal/publication.TestRetainedOperationContext",
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/publication.TestOperationOwnership",
+        "internal/publication.TestReadinessFailurePreservesReceipt",
+        "internal/publication.TestReconcileNeverMarksUnsentPreparationAsPublished",
+        "internal/workflow.TestExternalIntegrationRejectedPushKeepsAmbiguousReceiptsAndLifecycleRestrictive",
+        "internal/workflow.TestInitialPublicationProcessDeathRecovery"
       ],
       "goImplementation": [
         "internal/publication/journal.go",
@@ -1708,14 +1716,16 @@
         "internal/workflow/development_readiness.go",
         "internal/publication/review_provenance.go",
         "internal/publication/retry_reservation.go",
-        "internal/github/retry.go"
+        "internal/github/retry.go",
+        "internal/publication/fork_ci.go",
+        "internal/publication/native.go"
       ],
-      "issue": 592,
+      "issue": 594,
       "kind": "runtime",
       "path": "runtime/shared/publication.py",
-      "scope": "Retained intent, single dispatch, recovery of uncertain writes and verified receipts. Explicit and automatic retry refresh retains unsent history and charges. Reviewer requests retain bounded preparation provenance and transport status separately from later reads. Fork approval preparation refresh remains under review.",
+      "scope": "Journal preparation, target-bound loading and serialized dispatch retain immutable intent, approval and retry preparation history, private request origin and status, exact-ref rejection evidence and original receipt recovery. Uncertain sends only reconcile. Current readiness is checked separately from historical delivery.",
       "source_sha256": "67f8073ead5e790df17c1f747b4e8a6219e7ac860da6f99dbf75c8604f060aad",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "digest",
         "now",

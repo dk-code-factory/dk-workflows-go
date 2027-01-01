@@ -154,3 +154,22 @@ func TestOperationOwnership(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestRetainedOperationContext(t *testing.T) {
+	t.Parallel()
+	j := journal(t)
+	op, err := j.Prepare(t.Context(), "edit-pr", "https://github.com/o/r/pull/1", value.Map{}, value.Map{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := value.String(op["operation"])
+	if _, err = j.LoadFor(path, "edit-pr", "https://github.com/O/R/pull/1/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = j.LoadFor(path, "request-review", ""); err == nil {
+		t.Fatal("changed kind")
+	}
+	if _, err = j.LoadFor(path, "", "https://github.com/o/r/pull/2"); err == nil {
+		t.Fatal("changed PR")
+	}
+}

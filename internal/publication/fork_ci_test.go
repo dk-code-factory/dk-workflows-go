@@ -81,7 +81,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 				}
 				return nil
 			}
-			publisher := ForkCI{API: api, Ready: ready}
+			publisher := ForkCI{API: api, Ready: ready, Review: "new-reference"}
 			loc := storage.Locations{Home: t.TempDir()}
 			j, err := New(loc, t.TempDir())
 			if err != nil {
@@ -96,7 +96,16 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			if err != nil || duplicate["operation"] != op["operation"] {
 				t.Fatal("changed evidence bypassed run/attempt dedup", duplicate, err)
 			}
+			if len(value.List(duplicate["preparations"])) != 1 || !value.Equal(value.List(duplicate["preparations"])[0], op["request"]) || op["operation_id"] != duplicate["operation_id"] {
+				t.Fatal(duplicate)
+			}
+			stale := publisher
+			stale.Review = "original"
+			if _, err = j.Execute(ctx, value.String(op["operation"]), stale, false); err == nil || sends != 0 {
+				t.Fatal("stale review dispatched", err)
+			}
 			if mode == "new-base" {
+				publisher.Review = "new-target"
 				oldPath := value.String(op["operation"])
 				p.BaseTip = strings.Repeat("d", 40)
 				approved["pull"] = value.Clone(p)
@@ -166,5 +175,34 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestForkPreparationHistory(t *testing.T) {
+	t.Parallel()
+	j := journal(t)
+	const target = "https://github.com/o/r/pull/1"
+	approved := value.Map{"run_id": 42, "attempt": 1, "repository_id": 1, "head_repository_id": 2, "pull": value.Map{"Head": strings.Repeat("a", 40)}}
+	var path string
+	for i, review := range []string{"original", "current", "latest", "latest"} {
+		op, err := j.Prepare(t.Context(), "ci-approve", target, value.Map{"review": review}, approved)
+		if err != nil || len(value.List(op["preparations"])) != min(i, 2) || i > 0 && op["operation"] != path {
+			t.Fatal(op, err)
+		}
+		path = value.String(op["operation"])
+	}
+	if _, err := j.Prepare(t.Context(), "ci-approve", target, value.Map{"review": "foreign"}, value.Merge(approved, value.Map{"repository_id": 9})); err == nil {
+		t.Fatal("rebound the same attempt to a different repository")
+	}
+	retained, err := j.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.Obj(value.Obj(value.List(retained["preparations"])[0])["expected"])["review"] = "changed"
+	if err = storage.Write(path, retained); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = j.Load(path); err == nil {
+		t.Fatal("accepted changed preparation history")
 	}
 }

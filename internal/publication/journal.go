@@ -127,6 +127,11 @@ func (j Journal) Load(path string) (value.Map, error) {
 			return nil, errors.New("unsent retirement proof missing or changed")
 		}
 	}
+	if request["kind"] == "ci-approve" {
+		if err := checkForkPreparations(m, request); err != nil {
+			return nil, err
+		}
+	}
 	argv := value.List(m["reconcile_argv"])
 	if len(argv) == 0 {
 		return nil, errors.New("publication reconciliation command missing")
@@ -146,6 +151,21 @@ func (j Journal) Load(path string) (value.Map, error) {
 	}
 	return m, nil
 }
+
+// LoadFor rejects conflicting caller context before returning a retained
+// operation for display or read-only recovery.
+func (j Journal) LoadFor(path, kind, target string) (value.Map, error) {
+	m, err := j.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	request := value.Obj(m["request"])
+	if kind != "" && request["kind"] != kind || target != "" && request["target"] != normalizedTarget(target) {
+		return nil, errors.New("publication kind or target conflicts with the retained operation")
+	}
+	return m, nil
+}
+
 func (j Journal) Operations(target string) ([]value.Map, error) {
 	var results []value.Map
 	root := j.Root
@@ -182,6 +202,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	target = normalizedTarget(target)
 	if !value.Text(target) {
 		return nil, errors.New("publication target required")
+	}
+	if kind == "ci-approve" && (len(expected) != 1 || !value.Text(expected["review"])) {
+		return nil, errors.New("fork approval requires a review reference")
 	}
 	if kind == "ci-rerun" && approved["diagnosis"] != nil {
 		approved = value.Clone(approved).(value.Map)
@@ -247,8 +270,11 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 				if m["status"] == "not_applied" {
 					continue
 				}
-				if m["status"] != "prepared" || value.Equal(a["pull"], approved["pull"]) {
+				if m["status"] != "prepared" {
 					return m, nil
+				}
+				if value.Equal(a["pull"], approved["pull"]) {
+					return refreshForkApproval(m, request)
 				}
 				if m["intent"] != nil || m["response"] != nil || m["receipt"] != nil {
 					return nil, errors.New("fork approval may have been dispatched")
