@@ -479,7 +479,22 @@ func (r *Runtime) currentDescription(ctx context.Context, request Request) (valu
 	if err != nil {
 		return nil, err
 	}
-	current := value.Map{"title": pin.Pull.Title, "body": pin.Pull.Body}
+	current, err := r.originalDescriptionFields(ctx, request, pin.Pull)
+	if err != nil {
+		return nil, err
+	}
+	// An already verified edit must not invalidate its own producer or verifier.
+	pin.Pull.Title = value.String(current["title"])
+	pin.Pull.Body = value.String(current["body"])
+	options := request.Invocation.Options
+	if request.Role == "finalizer-verifier" {
+		options = value.Obj(value.Obj(value.Obj(request.Inputs["producer_contract"])["invocation"])["options"])
+	}
+	return r.descriptionAssignment(ctx, pin.Pull, options)
+}
+
+func (r *Runtime) originalDescriptionFields(ctx context.Context, request Request, pull github.Pull) (value.Map, error) {
+	current := value.Map{"title": pull.Title, "body": pull.Body}
 	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
@@ -510,8 +525,9 @@ func (r *Runtime) currentDescription(ctx context.Context, request Request) (valu
 		}
 		original := value.Obj(assignment["request"])
 		before := value.Obj(value.Obj(original["inputs"])["description_current"])
-		if before != nil && value.Equal(report["fields"], approved["fields"]) && value.Equal(value.Merge(before, value.Obj(approved["fields"])), current) {
-			return before, nil
+		fields := value.Map{"title": before["title"], "body": before["body"]}
+		if before != nil && value.Equal(report["fields"], approved["fields"]) && value.Equal(value.Merge(fields, value.Obj(approved["fields"])), current) {
+			return fields, nil
 		}
 	}
 	return current, nil

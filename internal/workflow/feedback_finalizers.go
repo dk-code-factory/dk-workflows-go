@@ -481,14 +481,9 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		child.Invocation.Instructions += " Draft the current PR title/body. Return fields:{title,body}, findings, concerns, evidence and checklist. Preserve the agreed scope and issue references. Go owns publication."
-		settings, err := r.Engine.Config.Effective(skill, r.Repository, r.Engine.Upstream, child.Invocation.Options)
-		if err != nil {
-			return Outcome{ID: request.ID}, err
-		}
-		child.Validate = func(report value.Map) error {
-			return validateDescriptionFields(report, settings.Options)
-		}
+		child.Invocation.Instructions += " Draft the current PR title/body using description_current, its pinned template, source and references. Return only enabled fields in fields, plus findings, concerns, evidence and checklist. Preserve Decisions, unrelated sections, agreed scope and issue references. Keep alternatives analysis private. Go owns publication."
+		assignment := value.Obj(child.Inputs["description_current"])
+		child.Validate = func(report value.Map) error { return validateDraft(assignment, report) }
 	}
 	if skill == "dk-workflows:dk-commit-split" {
 		rules, governing, err := r.commitSettings()

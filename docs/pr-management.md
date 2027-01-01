@@ -50,9 +50,16 @@ repository-relative path. Automatic discovery searches common Markdown
 filenames under `.github`, the root and `docs`. Symlinks and missing explicit
 templates block drafting.
 
+The feedback finalizer and its independent verifier receive the same
+template, commit evidence, field guide and decision conventions as a
+standalone draft. The configured decision heading and language review
+limit travel with that evidence. During recovery the controller recognizes
+its own verified edit by matching the recorded fields and publication
+receipt. Other changes require a fresh assessment.
+
 Review the returned `fields` privately. The workflow checks enabled fields
 and protects published Decisions and unrelated Markdown hash-heading
-sections. Use the decision workflow for revisions to settled decisions.
+sections, including collapsed history. Use the decision workflow for revisions to settled decisions.
 For an authorized standalone `edit-pr`, include `description_context` from
 the draft alongside the exact reviewed fields and revision pins. This
 detects title or body edits made between drafting and dispatch. Existing

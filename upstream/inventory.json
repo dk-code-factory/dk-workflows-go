@@ -3042,20 +3042,24 @@
         "internal/workflow.TestDescriptionDraft",
         "internal/workflow.TestStandalonePublicationRetainsLostEdit",
         "internal/workflow.TestFeedbackFinalizersPreserveExternalDescriptionSections",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestDescriptionProtectedHistory",
+        "internal/workflow.TestFinalizerProofDescriptionMetadataRefreshReusesReply"
       ],
       "defaults": "codex/skills/dk-pr-description/config.json",
       "goImplementation": [
         "internal/workflow/feedback_finalizers.go",
         "internal/workflow/description.go",
         "internal/gitstate/description.go",
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/workflow/feedback_publication.go",
+        "internal/workflow/handlers.go"
       ],
-      "issue": 261,
-      "scope": "Standalone draft inputs, target templates, protected sections, metadata guards and verified feedback finalization.",
+      "issue": 460,
+      "scope": "Standalone and selected finalizer drafting with pinned target template, diff, commit series, field and decision conventions, enabled fields, protected decision and unrelated sections, live metadata refresh, independent verification and journaled publication.",
       "skill": "dk-workflows:dk-pr-description",
       "source_sha256": "3a0dc30e1e831fdece7da5f00aa978de5af154a2110dc4250d2dfbe29ffb53d0",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

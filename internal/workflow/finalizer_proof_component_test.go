@@ -174,8 +174,20 @@ func TestFinalizerProofDescriptionMetadataRefreshReusesReply(t *testing.T) {
 	f := newFinalizerProofFixture(t)
 	r := f.runtime
 	r.PR = "https://github.com/o/r/pull/9"
-	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	commit := func(message string) string {
+		t.Helper()
+		if _, err := tasks.Git(ctx, r.Directory, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "--allow-empty", "-qm", message); err != nil {
+			t.Fatal(err)
+		}
+		oid, err := tasks.Git(ctx, r.Directory, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(oid))
+	}
+	base, head := commit("target"), commit("candidate")
 	pull := handlerPull(head)
+	value.Obj(pull["base"])["sha"] = base
 	pull["number"], pull["html_url"] = 9, r.PR
 	pull["title"], pull["body"] = "Original", "Fixes #7\n"
 	comment := value.Map{"id": 101, "body": "Please explain this change.", "html_url": r.PR + "#issuecomment-101", "user": value.Map{"login": "reviewer"}}

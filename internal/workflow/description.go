@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -22,6 +23,10 @@ func (r *Runtime) descriptionInputs(ctx context.Context, options value.Map) (val
 	if err != nil {
 		return nil, err
 	}
+	return r.descriptionAssignment(ctx, p, options)
+}
+
+func (r *Runtime) descriptionAssignment(ctx context.Context, p github.Pull, options value.Map) (value.Map, error) {
 	if p.State != "open" || p.Merged {
 		return nil, errors.New("open PR required for description")
 	}
@@ -37,10 +42,33 @@ func (r *Runtime) descriptionInputs(ctx context.Context, options value.Map) (val
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"pr": p.URL, "head": p.Head, "base": p.Base, "target": p.BaseTip, "title": p.Title, "body": p.Body, "context": descriptionContext(p), "source": evidence, "options": settings.Options, "decision_heading": decisions.Options["section_heading"]}, nil
+	references := value.Map{}
+	for label, path := range map[string]string{
+		"fields":    "dk-pr-description/references/field-schema.md",
+		"decisions": "dk-pr-description/references/decisions.md",
+		"language":  "dk-pr-decisions/references/language.md",
+	} {
+		raw, err := workflows.Assets.ReadFile("upstream/runtime/" + path)
+		if err != nil {
+			return nil, err
+		}
+		references[label] = string(raw)
+	}
+	return value.Map{
+		"pr": p.URL, "head": p.Head, "base": p.Base, "target": p.BaseTip,
+		"title": p.Title, "body": p.Body, "context": descriptionContext(p),
+		"source": evidence, "options": settings.Options, "references": references,
+		"decision_heading": decisions.Options["section_heading"], "language_review_passes": decisions.Options["language_review_passes"],
+	}, nil
 }
 
 var bodyHeading = regexp.MustCompile("(?m)^ {0,3}(#{1,6})[ \\t]+([^\\n]+)")
+
+var collapsedHistory = regexp.MustCompile(`(?is)<details(?:\s[^>]*)?>.*?</details\s*>`)
+
+func descriptionHeading(raw string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimRight(strings.TrimSpace(raw), "#")))
+}
 
 // Preserve sections outside the drafting contract, including superseded
 // decision history. A separate decision reconciliation can authorize edits.
@@ -48,8 +76,8 @@ func protectedSections(body string, editable map[string]bool) []string {
 	headings := bodyHeading.FindAllStringSubmatchIndex(body, -1)
 	var result []string
 	for i, h := range headings {
-		title := strings.ToLower(strings.TrimSpace(strings.TrimRight(body[h[4]:h[5]], "#")))
-		if editable[title] {
+		title := descriptionHeading(body[h[4]:h[5]])
+		if editable[title] && !strings.Contains(title, "alternatives") {
 			continue
 		}
 		end := len(body)
@@ -76,14 +104,35 @@ func validateDraft(inputs, report value.Map) error {
 	old, body := value.String(inputs["body"]), value.String(fields["body"])
 	editable := map[string]bool{}
 	for _, name := range value.List(options["fallback_sections"]) {
-		editable[strings.ToLower(value.String(name))] = true
+		editable[descriptionHeading(value.String(name))] = true
 	}
 	template := value.String(value.Obj(value.Obj(inputs["source"])["template"])["body"])
 	for _, h := range bodyHeading.FindAllStringSubmatch(template, -1) {
-		editable[strings.ToLower(strings.TrimSpace(h[2]))] = true
+		editable[descriptionHeading(h[2])] = true
 	}
 	delete(editable, "decisions")
-	delete(editable, strings.ToLower(value.String(inputs["decision_heading"])))
+	decision := descriptionHeading(value.String(inputs["decision_heading"]))
+	delete(editable, decision)
+	// A second copy with a different outcome can leave the old section intact
+	// while changing the effective decision seen by readers.
+	count := func(text string) int {
+		n := 0
+		for _, h := range bodyHeading.FindAllStringSubmatch(text, -1) {
+			title := descriptionHeading(h[2])
+			if title == "decisions" || title == decision || strings.Contains(title, "alternatives") {
+				n++
+			}
+		}
+		return n
+	}
+	if count(body) != count(old) {
+		return errors.New("decision and alternatives sections require separate review")
+	}
+	for _, block := range collapsedHistory.FindAllString(old, -1) {
+		if strings.Count(body, block) < strings.Count(old, block) {
+			return errors.New("draft changed collapsed PR history")
+		}
+	}
 	remaining := map[string]int{}
 	for _, section := range protectedSections(body, editable) {
 		remaining[section]++
@@ -121,7 +170,7 @@ func (r *Runtime) bindDescription(ctx context.Context, request Request) (Request
 	request.Inputs = value.Merge(request.Inputs, value.Map{})
 	delete(request.Inputs, key)
 	request = request.withControllerEvidence(key, inputs)
-	request.Invocation.Instructions += " Draft locally from inputs.pr_description. Return fields containing only enabled title and body fields. Preserve Decisions and unrelated sections verbatim. Keep alternatives analysis private. Do not publish."
+	request.Invocation.Instructions += " Draft locally from inputs.pr_description. Use the supplied field and decision references where repository conventions leave a choice. Return fields containing only enabled title and body fields. Preserve Decisions and unrelated sections verbatim. Keep alternatives analysis private. Do not publish."
 	prior := request.Validate
 	request.Validate = func(report value.Map) error {
 		if prior != nil {
