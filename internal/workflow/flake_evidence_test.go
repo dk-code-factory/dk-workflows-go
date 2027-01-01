@@ -23,7 +23,7 @@ const knownFlakeWorkflow = ".github/workflows/test.yml"
 const knownFlakeTest = "fixture::TestIntermittent"
 const knownFlakeOutput = "    app_test.go:7: connection timed out"
 
-func makeFlakeArchive(t *testing.T, name, test, output, outcome string) []byte {
+func makeFlakeArchive(t *testing.T, name, test, output, outcome string, additional ...string) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
@@ -32,13 +32,15 @@ func makeFlakeArchive(t *testing.T, name, test, output, outcome string) []byte {
 		t.Fatal(err)
 	}
 	lines := []string{"##[group]Run go test -json ./...", "go test -json ./...", "shell: /usr/bin/bash -e {0}", "##[endgroup]"}
-	for _, event := range []value.Map{
-		{"Action": "start", "Package": "fixture"},
-		{"Action": "run", "Package": "fixture", "Test": test},
-		{"Action": "output", "Package": "fixture", "Test": test, "Output": output + "\n"},
-		{"Action": outcome, "Package": "fixture", "Test": test},
-		{"Action": outcome, "Package": "fixture"},
-	} {
+	events := []value.Map{{"Action": "start", "Package": "fixture"}}
+	for _, name := range append([]string{test}, additional...) {
+		events = append(events,
+			value.Map{"Action": "run", "Package": "fixture", "Test": name},
+			value.Map{"Action": "output", "Package": "fixture", "Test": name, "Output": output + "\n"},
+			value.Map{"Action": outcome, "Package": "fixture", "Test": name})
+	}
+	events = append(events, value.Map{"Action": outcome, "Package": "fixture"})
+	for _, event := range events {
 		row, err := value.Canonical(event)
 		if err != nil {
 			t.Fatal(err)

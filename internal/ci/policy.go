@@ -36,6 +36,24 @@ func exceptionReceipts(config value.Map, entries []value.Map) []any {
 // Evaluate is pure. Callers must fetch the current exact-head snapshot and
 // re-verify the issues; a saved known_flakes result grants no future waiver.
 func Evaluate(snapshot, evidence, verification value.Map, repository string, exceptions value.Map) value.Map {
+	return evaluate(snapshot, evidence, verification, repository, exceptions, nil)
+}
+
+func activeEntries(verification value.Map) []value.Map {
+	if !value.Text(verification["checked_at"]) {
+		return nil
+	}
+	var entries []value.Map
+	for _, r := range value.List(verification["entries"]) {
+		m := value.Obj(r)
+		if m["active"] == true && m["issue_state"] == "open" && m["checked_at"] == verification["checked_at"] && m["proof"] != nil {
+			entries = append(entries, m)
+		}
+	}
+	return entries
+}
+
+func evaluate(snapshot, evidence, verification value.Map, repository string, exceptions value.Map, managed []value.Map) value.Map {
 	raw := snapshot["raw_result"]
 	if raw == nil {
 		raw = snapshot["result"]
@@ -95,13 +113,7 @@ func Evaluate(snapshot, evidence, verification value.Map, repository string, exc
 	if len(checks) == 0 {
 		block("missing checks", nil)
 	}
-	var entries []value.Map
-	for _, r := range value.List(verification["entries"]) {
-		m := value.Obj(r)
-		if m["active"] == true && m["issue_state"] == "open" && m["checked_at"] == verification["checked_at"] && m["proof"] != nil {
-			entries = append(entries, m)
-		}
-	}
+	entries := append(activeEntries(verification), managed...)
 	failures := 0
 	for _, r := range checks {
 		check := value.Obj(r)

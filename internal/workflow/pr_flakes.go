@@ -141,7 +141,7 @@ func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github
 		return nil, err
 	}
 	evidence := value.Map{"repo": reg.Repository, "head": p.Head, "checks": checks}
-	decision, err := reg.ClassifyPR(ctx, c.api, snapshot, evidence, settings.Options)
+	decision, err := reg.ClassifyPR(ctx, c.api, snapshot, evidence, settings.Options, nil, nil)
 	if err != nil || decision == nil {
 		return nil, err
 	}

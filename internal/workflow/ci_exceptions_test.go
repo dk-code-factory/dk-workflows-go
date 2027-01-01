@@ -129,3 +129,99 @@ func TestCIDiagnosisRequiresExactReferences(t *testing.T) {
 		t.Fatal("empty report")
 	}
 }
+
+func TestCombinedCIExceptions(t *testing.T) {
+	t.Parallel()
+	r, _, pull, snapshot, responses, archives := newFlakeProofFixture(t)
+	ctx := t.Context()
+	archives["repos/o/r/actions/runs/11/attempts/1/logs"] = makeFlakeArchive(t, "failed", "TestIntermittent", knownFlakeOutput, "fail", "TestAllowed", "TestRegistry")
+	signature := value.MustDigest([]string{knownFlakeOutput})
+	entry := value.Map{"kind": "test", "workflow": knownFlakeWorkflow, "job": "failed", "test": "fixture::TestAllowed", "signature": signature, "reason": "Temporary waiver"}
+	admission, err := r.Engine.Config.PrepareBatch("mixed", "Waive only TestAllowed", r.Repository, "", []any{value.Map{"domain": "ci-exceptions", "scope": "repo", "action": "add", "value": entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Engine.Config.Admit(ctx, admission); err != nil {
+		t.Fatal(err)
+	}
+	exceptions, err := r.Engine.Config.CIExceptions(r.Repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := value.Map{"number": 43, "state": "open", "updated_at": "2026-12-01T00:00:00Z", "html_url": "https://github.com/o/r/issues/43", "title": "fixture::TestRegistry", "body": "Known flaky test: `" + knownFlakeWorkflow + "` `failed` `fixture::TestRegistry` `" + signature + "`"}
+	responses["repos/o/r/issues/43"] = issue
+	api := r.API.(repairEvidenceAPI)
+	base := api.call
+	searches, reads := 0, 0
+	reset := false
+	api.call = func(ctx context.Context, method, path string, params value.Map) (any, error) {
+		if strings.HasPrefix(path, "search/issues?") {
+			if !strings.Contains(path, "TestRegistry") {
+				t.Fatal("searched covered failure", path)
+			}
+			searches++
+			return value.Map{"items": []any{issue}, "total_count": 1}, nil
+		}
+		if path == "repos/o/r/issues/43" {
+			reads++
+			if reset {
+				change, err := r.Engine.Config.PrepareBatch("reset", "Clear exceptions", r.Repository, "", []any{value.Map{"domain": "ci-exceptions", "scope": "repo", "action": "reset"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.Engine.Config.Admit(ctx, change); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return base(ctx, method, path, params)
+	}
+	r.API = api
+	classify := func() value.Map {
+		got, err := r.classifyRound(ctx, pull, snapshot, exceptions, &Request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := classify()
+	if got["result"] != "accepted_exceptions" || got["raw_result"] != "failure" || got["flake_rerun_proof"] != nil || len(value.List(got["ignored_failures"])) != 3 || searches != 1 || reads != 1 {
+		t.Fatal(searches, reads, got)
+	}
+	for _, row := range value.List(got["ignored_failures"]) {
+		item := value.Obj(row)
+		switch item["test"] {
+		case knownFlakeTest:
+			if !value.Equal(item["issues"], []string{"https://github.com/o/r/issues/42"}) {
+				t.Fatal(item)
+			}
+		case "fixture::TestAllowed":
+			if len(value.List(item["exceptions"])) != 1 {
+				t.Fatal(item)
+			}
+		case "fixture::TestRegistry":
+			if !value.Equal(item["issues"], []string{issue["html_url"].(string)}) {
+				t.Fatal(item)
+			}
+		default:
+			t.Fatal(item)
+		}
+	}
+	if strict, err := r.verifyRoundFlakes(ctx, pull, snapshot); err != nil || strict["result"] != "failure" || reads != 1 {
+		t.Fatal("registry authorized repair", strict, err)
+	}
+	issue["state"] = "closed"
+	if got = classify(); got["result"] != "failure" || searches != 1 || reads != 2 {
+		t.Fatal(got, searches, reads)
+	}
+	issue["state"] = "open"
+	value.Obj(responses["repos/o/r/issues/42"])["state"] = "closed"
+	if got = classify(); got["result"] != "failure" || reads != 2 {
+		t.Fatal("overrode invalid managed proof", got, reads)
+	}
+	value.Obj(responses["repos/o/r/issues/42"])["state"] = "open"
+	reset = true
+	if got, err := r.classifyRound(ctx, pull, snapshot, exceptions, &Request{}); err == nil || !strings.Contains(err.Error(), "exceptions changed") || got != nil {
+		t.Fatal("accepted changed exceptions", got, err)
+	}
+}

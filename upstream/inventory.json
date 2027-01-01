@@ -1226,7 +1226,11 @@
     {
       "acceptanceTests": [
         "internal/ci.TestEveryFailureRequiresFreshExactIssueProof",
-        "internal/workflow.TestPRFlakes"
+        "internal/workflow.TestPRFlakes",
+        "internal/workflow.TestCombinedCIExceptions",
+        "internal/workflow.TestLiveCIExceptions",
+        "internal/ci.TestScopedExceptionReceipt",
+        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt"
       ],
       "goImplementation": [
         "internal/ci/policy.go",
@@ -1234,10 +1238,10 @@
         "internal/ci/pr_discovery.go",
         "internal/workflow/pr_flakes.go"
       ],
-      "issue": 422,
+      "issue": 552,
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
-      "scope": "Exact-head failure policy with structured managed rerun proof and targeted registry fallback. Retains discovery claims and rechecks attempts, checks and PR after issue refresh. Combined exception and registry evidence remains partial.",
+      "scope": "Exact-head managed proof, scoped pipeline and test exceptions, targeted registry fallback, mixed per-failure receipts and post-refresh policy and attempt checks. Discovery controls and partial timeout evidence remain outstanding.",
       "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
       "status": "partial",
       "symbols": [
