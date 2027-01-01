@@ -33,7 +33,7 @@ func (r *Runtime) flakeEvidence(ctx context.Context, request Request) (Outcome, 
 		if mode == "history" && (key == "workflow" || key == "job" || key == "test") {
 			continue
 		}
-		if key != "mode" && (key != "issues" || mode != "discover") && (key != "offset" || mode != "status") {
+		if key != "mode" && (key != "issues" || mode != "discover" && mode != "sync") && (key != "offset" || mode != "status") {
 			return Outcome{}, fmt.Errorf("unsupported flake input %q for %s", key, mode)
 		}
 	}
@@ -43,6 +43,8 @@ func (r *Runtime) flakeEvidence(ctx context.Context, request Request) (Outcome, 
 	return ci.Classify(ctx, time.Minute, nil, func(call context.Context) (Outcome, error) {
 		reader := r.evidenceReader()
 		switch mode {
+		case "sync":
+			return reader.syncFlakes(call, request, raw)
 		case "history":
 			return reader.flakeHistory(call, request, raw)
 		case "inspect":
@@ -50,7 +52,7 @@ func (r *Runtime) flakeEvidence(ctx context.Context, request Request) (Outcome, 
 		case "discover":
 			return reader.discoverFlakeEvidence(call, request, store, raw)
 		default:
-			return Outcome{}, errors.New("flake mode must be status, inspect, history or discover")
+			return Outcome{}, errors.New("flake mode must be status, inspect, history, sync or discover")
 		}
 	})
 }
