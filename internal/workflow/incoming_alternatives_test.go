@@ -14,7 +14,7 @@ import (
 
 func TestIncomingAlternativesHistory(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"reopen", "fix", "direct", "issue", "manual", "request drift", "legacy alias", "interrupted", "body drift", "discussion drift", "mismatch"} {
+	for _, mode := range []string{"reopen", "fix", "direct", "issue", "manual", "manual stale", "request drift", "legacy alias", "interrupted", "body drift", "discussion drift", "mismatch"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); testIncomingAlternatives(t, mode) })
 	}
 }
@@ -36,11 +36,12 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 	head := git("rev-parse", "HEAD")
 	loc := storage.Locations{Home: t.TempDir()}
 	repo, pr := "github.com/o/r", "https://github.com/o/r/pull/1"
+	resumed := false
 	api := decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 		switch {
 		case path == "repos/o/r/pulls/1":
 			body := "original"
-			if mode == "body drift" && len(stages) > 0 {
+			if mode == "body drift" && len(stages) > 0 || mode == "manual stale" && resumed {
 				body = "updated"
 			}
 			return value.Map{"body": body, "number": 1, "html_url": pr, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"id": 2, "full_name": "guest/r"}}, "base": value.Map{"sha": head, "ref": "main", "repo": value.Map{"id": 1, "full_name": "o/r"}}}, nil
@@ -57,12 +58,13 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 	})
 	manualID := tasks.ID()
 	manualPath := dir + "/request.json"
-	if mode == "manual" || mode == "request drift" {
+	if mode == "manual" || mode == "manual stale" || mode == "request drift" {
 		if err := storage.Write(manualPath, value.Map{"origin": "user", "id": manualID, "source": "request", "instruction": "Assess this change", "skill": manualProvider}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for range 2 {
+	for attempt := range 2 {
+		resumed = attempt > 0
 		run := tasks.ID()
 		store, err := tasks.New(loc, repo, pr, dir)
 		if err != nil {
@@ -148,12 +150,18 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 			req.Invocation = config.Invocation{Skill: issueProvider, Required: true}
 		case "legacy alias":
 			req.Invocation = config.Invocation{Skill: legacyProvider, Required: true}
-		case "manual", "request drift":
+		case "manual", "manual stale", "request drift":
 			req.ID = manualID
 			req.Invocation = config.Invocation{Skill: manualProvider, Required: true, Instructions: "Assess this change"}
 			req.Inputs = value.Map{"alternatives_request": manualPath}
 		}
 		out, err := e.Execute(ctx, req)
+		if mode == "manual stale" && resumed {
+			if err == nil || out.Complete || !strings.Contains(err.Error(), "alignment_blocked") || len(stages) != 4 {
+				t.Fatal(stages, err, out)
+			}
+			return
+		}
 		if mode == "interrupted" {
 			if err == nil || out.Complete || len(stages) != 1 {
 				t.Fatal(stages, err)

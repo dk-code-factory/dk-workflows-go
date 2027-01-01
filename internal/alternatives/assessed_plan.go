@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -125,6 +126,9 @@ func assessedPlanWithEvidence(ctx context.Context, owner, consumer string, stage
 	}
 	if step.RequiredChanges != "" {
 		reply["required_changes"] = step.RequiredChanges
+		if step.Outcome == "mismatch_verified" {
+			reply["head"] = alignmentHead(value.Obj(stages["alignment"]))
+		}
 	}
 	return reply, nil
 }
@@ -196,6 +200,10 @@ func requestedPlan(ctx context.Context, store *tasks.Store, owner, consumer, pat
 	if err != nil {
 		return nil, err
 	}
+	return planForRequest(ctx, snapshot, owner, consumer)
+}
+
+func planForRequest(ctx context.Context, snapshot value.Map, owner, consumer string) (value.Map, error) {
 	plan, err := assessedPlan(ctx, owner, consumer, value.Obj(snapshot["stages"]))
 	if err != nil || plan["outcome"] != "review_required" || plan["stage"] == "assessment" {
 		return plan, err
@@ -221,4 +229,65 @@ func requestedPlan(ctx context.Context, store *tasks.Store, owner, consumer, pat
 	delete(inputs, "alternatives_reassessment")
 	inputs["alternatives_request"] = value.Obj(snapshot["request"])["path"]
 	return plan, nil
+}
+
+func alignmentHead(row value.Map) string {
+	return value.String(value.Obj(value.Obj(row["record"])["commits"])["head"])
+}
+
+// CurrentRequest compares the saved alignment with the controller's pinned PR.
+// Earlier stages can proceed without fetching the PR.
+func CurrentRequest(ctx context.Context, store *tasks.Store, owner, path string, current func() (github.Pull, error)) (value.Map, error) {
+	snapshot, err := store.RequestedStages(ctx, owner, path)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := planForRequest(ctx, snapshot, owner, owner)
+	if err != nil || !value.Text(value.Obj(plan["references"])["alignment"]) {
+		return plan, err
+	}
+	live, err := current()
+	if err != nil {
+		return nil, err
+	}
+	row := value.Obj(value.Obj(snapshot["stages"])["alignment"])
+	if live.Head == "" || alignmentHead(row) != live.Head || !matchesPR(ctx, row, live) {
+		return value.Map{"outcome": "alignment_blocked", "release_reviewers": false, "references": plan["references"]}, nil
+	}
+	fresh, err := store.RequestedStages(ctx, owner, path)
+	if err != nil || !value.Equal(snapshot, fresh) {
+		return nil, errors.New("manual assessment changed during live alignment check")
+	}
+	return plan, nil
+}
+
+// CheckedAssessedPlan projects the consumer's effective configuration for
+// inspection. Publication still requires a separate approved operation.
+func CheckedAssessedPlan(ctx context.Context, store *tasks.Store, consumer, path string, options value.Map, analysisOnly bool, api github.API) (value.Map, error) {
+	if consumer != reviewOwner && consumer != fixOwner {
+		return nil, errors.New("expected review or fix owner")
+	}
+	if value.Obj(options["alternatives"])["enabled"] == false {
+		return value.Map{"outcome": "disabled", "release_reviewers": true}, nil
+	}
+	var plan value.Map
+	var err error
+	if path != "" {
+		plan, err = CurrentRequest(ctx, store, consumer, path, func() (github.Pull, error) {
+			return github.FetchPull(ctx, api, value.String(store.Subject["repository"]), value.String(store.Subject["pr"]))
+		})
+	} else {
+		plan, err = AssessedPlan(ctx, store, consumer)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return publicationPlan(plan, options, analysisOnly), nil
+}
+
+func publicationPlan(plan, options value.Map, analysisOnly bool) value.Map {
+	if plan["outcome"] == "mismatch_verified" && (analysisOnly || value.Obj(options["permissions"])["post_review"] != true) {
+		return value.Map{"outcome": "publication_blocked", "release_reviewers": false, "references": plan["references"]}
+	}
+	return plan
 }

@@ -144,6 +144,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	directory := flags.String("directory", ".", "checkout directory")
 	skill := flags.String("skill", "dk-workflows:dk-pr-review", "fully qualified skill")
 	upstream := flags.String("upstream", "", "upstream repository configuration identity")
+	analysisOnly := flags.Bool("analysis-only", false, "withhold assessed rejection handoff")
 	optionsPath := flags.String("options", "", "invocation options JSON file")
 	kind := flags.String("kind", "tasks", "plan kind or publication kind")
 	inputPath := flags.String("input", "", "request/spec/proposal JSON file")
@@ -808,14 +809,6 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					}
 					break
 				}
-				if sub == "assessed-plan" {
-					if *inputPath != "" {
-						result, err = alternatives.RequestedPlan(ctx, store, *skill, *inputPath)
-					} else {
-						result, err = alternatives.AssessedPlan(ctx, store, *skill)
-					}
-					break
-				}
 				options, readErr := read(*optionsPath)
 				if readErr != nil {
 					return readErr
@@ -823,6 +816,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				settings, loadErr := loader.Effective(*skill, value.String(store.Subject["repository"]), *upstream, options)
 				if loadErr != nil {
 					return loadErr
+				}
+				if sub == "assessed-plan" {
+					u, e := url.Parse(value.String(store.Subject["pr"]))
+					if e != nil || u.Host == "" {
+						return errors.New("PR required for assessed planning")
+					}
+					result, err = alternatives.CheckedAssessedPlan(ctx, store, *skill, *inputPath, settings.Options, *analysisOnly, github.CLI{Host: u.Host, Directory: *directory})
+					break
 				}
 				result, err = alternatives.CheckedLegacyPlan(ctx, store, *skill, value.Obj(settings.Options["alternatives"]))
 			case "alternatives-history":

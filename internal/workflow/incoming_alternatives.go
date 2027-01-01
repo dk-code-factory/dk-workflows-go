@@ -11,6 +11,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -155,7 +156,7 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 	controller := alternatives.Controller{}
 	governing := func() (value.Map, error) {
 		if manual != "" {
-			return alternatives.RequestedPlan(ctx, worker.Store, consumer, manual)
+			return alternatives.CurrentRequest(ctx, worker.Store, consumer, manual, func() (github.Pull, error) { return pin, nil })
 		}
 		effective, err := r.Engine.Config.Effective(consumer, r.Repository, r.Engine.Upstream, owner.Options)
 		if err != nil {

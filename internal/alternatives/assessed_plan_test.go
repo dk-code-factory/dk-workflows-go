@@ -78,6 +78,16 @@ func TestAssessedPlan(t *testing.T) {
 	value.Obj(alignment["commits"])["head"] = strings.Repeat("a", 40)
 	verify := add("verification", value.Map{"disposition": "confirmed", "reason": "checked", "required_changes": "fix mismatch"})
 	value.Obj(value.Obj(verify["record"])["commits"])["head"] = strings.Repeat("a", 40)
+	mismatch := expect("mismatch_verified")
+	allow := value.Map{"permissions": value.Map{"post_review": true}}
+	if publicationPlan(mismatch, allow, false)["head"] != strings.Repeat("a", 40) {
+		t.Fatal(mismatch)
+	}
+	for _, blocked := range []value.Map{publicationPlan(mismatch, nil, false), publicationPlan(mismatch, allow, true)} {
+		if blocked["outcome"] != "publication_blocked" || blocked["release_reviewers"] != false || blocked["required_changes"] != nil || blocked["head"] != nil {
+			t.Fatal(blocked)
+		}
+	}
 	checkRejection(t, stages, true, 7)
 	delete(stages, "verification")
 	alignmentReport["alignment"] = "aligned"
