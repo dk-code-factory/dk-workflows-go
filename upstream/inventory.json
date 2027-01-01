@@ -678,18 +678,24 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestFeedbackItemsKeepCompleteLocationsAndStableIdentities",
-        "internal/feedback.TestInlineCoverage"
+        "internal/feedback.TestInlineCoverage",
+        "internal/feedback.TestPREvidenceHandoff",
+        "internal/feedback.TestThreadSnapshot",
+        "internal/feedback.TestConversationSnapshot"
       ],
       "goImplementation": [
         "internal/workflow/feedback_finalizers.go",
-        "internal/feedback/inspection.go"
+        "internal/feedback/inspection.go",
+        "internal/feedback/evidence.go",
+        "internal/feedback/snapshots.go",
+        "internal/workflow/followups.go"
       ],
-      "issue": 259,
+      "issue": 482,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/pr_evidence.py",
-      "scope": "Fresh canonical discussion digests, inline membership cross-checks and original source identities. Go uses live inspection instead of Python handoff files.",
+      "scope": "feedback collect, view and verify preserve complete discussion, derived unresolved references, selection and exact private instruction copies. Verify checks the original paths and live discussion including resolved replies without granting publication authority.",
       "source_sha256": "b3a8a7a4ca10ad10000a6f66632e8d7514e1554600f2988d1e21c95911d8417e",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "encoded",
         "digest",

@@ -14,6 +14,12 @@ import (
 // It cannot prepare or execute a publication operation.
 func (r *Runtime) Followups(ctx context.Context, action string, input value.Map) (value.Map, error) {
 	snapshots := feedback.Snapshots{Directory: r.Directory, Locations: r.Locations, API: r.API, Repository: r.Repository, PR: r.PR}
+	switch action {
+	case "collect":
+		return snapshots.Collect(ctx, input)
+	case "view", "verify":
+		return snapshots.Evidence(ctx, input, action == "verify")
+	}
 	if action == "threads" {
 		return snapshots.Threads(ctx, input)
 	}
@@ -21,7 +27,7 @@ func (r *Runtime) Followups(ctx context.Context, action string, input value.Map)
 		return snapshots.Conversation(ctx, input)
 	}
 	if action != "inspect" && action != "plan" {
-		return nil, errors.New("feedback requires threads, conversation, inspect or plan")
+		return nil, errors.New("feedback requires threads, conversation, collect, view, verify, inspect or plan")
 	}
 	return r.followups(ctx, action, input, nil)
 }
