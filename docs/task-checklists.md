@@ -703,3 +703,17 @@ The full batch report includes findings for reusable tasks and progress
 for the selected runs. With `--compact`, it shows counts and pointers
 into the private manifest. Without a batch, status keeps its usual
 summary of retained attempts.
+
+### Invalidating ordinary saved tasks
+
+After inspecting the prior work, use `task invalidate` with the subject
+flags, `--task-key` and a JSON `--input` containing a nonempty `reason`.
+For an active claim, stop the worker first and supply its exact ID with
+`--recover`. To invalidate several inactive tasks together, omit
+`--task-key` and include a `keys` array with the reason. A rejected entry
+leaves the batch unchanged.
+
+The previous attempt keeps its checklist and response references.
+Prepare the saved key in a new cycle or use an available explicit retry.
+The operation grants no additional budget. Specialized assignments,
+publication work and SDK completion use their own recovery controls.

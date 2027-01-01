@@ -140,13 +140,26 @@ func (s *Store) Invalidate(ctx context.Context, keys []string, reason, recoverID
 			resources := value.Obj(value.Obj(components["skill"])["resources"])
 			claim := value.Obj(entry["claim"])
 			activeHook := claim != nil && claim["hook_phase"] != nil && taskKind(value.Obj(entry["managed"])) == "hook"
-			managed := resources["go_runtime"] != nil || components["go_external_review"] != nil || entry["managed"] != nil && !activeHook
-			checks := entry["checklist"] != nil && !activeHook || claim["go_checklist"] != nil || entry["go_completion"] != nil
+			descriptor := value.Obj(entry["managed"])
+			ordinary := descriptor != nil && taskKind(descriptor) == "task" && entry["checklist"] != nil
+			if ordinary {
+				options := value.Obj(components["options"])
+				if options["publication"] != nil || value.Obj(options["execution"])["publication"] != nil || options["sdk_assignment"] != nil || options["alternatives"] != nil || options["assessed_alternatives"] != nil || claim["hook_phase"] != nil {
+					return errors.New("controller-owned assignment requires managed recovery")
+				}
+			}
+			managed := resources["go_runtime"] != nil || components["go_external_review"] != nil || entry["managed"] != nil && !activeHook && !ordinary
+			checks := entry["checklist"] != nil && !activeHook && !ordinary || claim["go_checklist"] != nil || entry["go_completion"] != nil
 			if managed || checks || fixStage(Capture{Components: components}) != "" || entry["go_source_edits"] != nil || entry["go_reviewer_phase"] != nil {
 				return errors.New("controller-owned task requires managed recovery")
 			}
 			if claim != nil && claim["id"] != recoverID || claim == nil && recoverID != "" {
 				return errors.New("recovery id must match the active claim")
+			}
+			if ordinary {
+				if err := s.archiveOrdinaryChecklist(entry, claim, reason); err != nil {
+					return err
+				}
 			}
 			if claim == nil && entry["result"] != nil && entry["invalidated"] == nil {
 				if err := s.retainAcceptance(entry); err != nil {
@@ -171,6 +184,11 @@ func (s *Store) Invalidate(ctx context.Context, keys []string, reason, recoverID
 				delete(entry, "claim")
 			}
 			entry["invalidated"] = value.Map{"at": now, "reason": reason}
+			if ordinary {
+				attempts := value.List(entry["attempts"])
+				value.Obj(entry["invalidated"])["ordinary_attempt"] = value.MustDigest(attempts[len(attempts)-1])
+				delete(entry, "checklist")
+			}
 		}
 		return nil
 	})
@@ -187,5 +205,44 @@ func verifyHook(m, entry value.Map, c Capture) error {
 	if err != nil || !value.Equal(value.Obj(m["hook_phases"])[key], c.HookPhase) || claim["hook_phase"] != nil && claim["hook_phase"] != key {
 		return errors.New("hook assignment requires the original phase snapshot")
 	}
+	return nil
+}
+
+// archiveOrdinaryChecklist preserves a standalone task's original contract
+// and responses on its own attempt before retiring the live gate.
+func (s *Store) archiveOrdinaryChecklist(entry, claim value.Map, reason string) error {
+	attempts := value.List(entry["attempts"])
+	gate := value.Obj(entry["checklist"])
+	contract := value.Obj(gate["contract"])
+	components := value.Obj(entry["components"])
+	if len(attempts) == 0 || gate["fingerprint"] != value.MustDigest(components) || checkManagedDefinition(entry, components, contract) != nil {
+		return errors.New("original ordinary checklist required")
+	}
+	last := value.Obj(attempts[len(attempts)-1])
+	if last["fingerprint"] != gate["fingerprint"] || last["capture"] == nil || s.validateAttemptHistory(entry, last) != nil {
+		return errors.New("ordinary task capture changed")
+	}
+	if claim == nil {
+		saved, err := s.Saved(entry)
+		if err != nil {
+			return err
+		}
+		if saved["claim"] != last["id"] || saved["fingerprint"] != gate["fingerprint"] || gate["result"] != value.Obj(entry["result"])["hash"] {
+			return errors.New("ordinary result changed")
+		}
+		if saved["status"] == "complete" {
+			if _, err := s.taskChecks(entry, saved); err != nil {
+				return err
+			}
+		} else if !value.Equal(gate, freshTaskGate(Capture{Fingerprint: value.String(last["fingerprint"]), TaskContract: contract}, gate["result"])) {
+			return errors.New("incomplete task checklist changed")
+		}
+	} else {
+		if last["id"] != claim["id"] || last["status"] != "started" || !value.Equal(gate, freshTaskGate(Capture{Fingerprint: value.String(claim["fingerprint"]), TaskContract: contract}, value.Obj(entry["result"])["hash"])) {
+			return errors.New("active ordinary claim changed")
+		}
+		last["checklist"] = gate
+	}
+	last["invalidation_reason"] = reason
 	return nil
 }

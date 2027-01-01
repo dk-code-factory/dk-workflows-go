@@ -755,8 +755,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			case "continue":
 				result, err = store.ContinueRun(ctx, *run, request)
 			case "invalidate":
-				err = store.Invalidate(ctx, []string{*taskKey}, value.String(request["reason"]), *recoverID)
-				result = value.Map{"invalidated": []any{*taskKey}}
+				keys := []string{*taskKey}
+				if raw, provided := request["keys"]; provided {
+					if *taskKey != "" || len(value.List(raw)) == 0 {
+						return errors.New("supply either a task key or a nonempty keys array")
+					}
+					keys = nil
+					for _, key := range value.List(raw) {
+						if !value.Text(key) {
+							return errors.New("nonempty invalidation key required")
+						}
+						keys = append(keys, value.String(key))
+					}
+				}
+				err = store.Invalidate(ctx, keys, value.String(request["reason"]), *recoverID)
+				result = value.Map{"invalidated": keys}
 			case "reconcile-hooks":
 				result, err = store.ReconcileHooks(ctx, value.Obj(request["phase"]), value.String(request["expected"]), value.String(request["reason"]))
 			}
