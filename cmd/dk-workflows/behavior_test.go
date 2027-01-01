@@ -72,3 +72,31 @@ func TestSkillPreflightCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowProcessCommands(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	dir := t.TempDir()
+	invoke := func(args ...string) value.Map {
+		t.Helper()
+		var out bytes.Buffer
+		if err := command(t.Context(), append(append([]string{"config"}, args...), "--directory", dir, "--repository", "github.com/o/r"), &out, io.Discard, loc); err != nil {
+			t.Fatal(err)
+		}
+		report, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if len(value.Obj(invoke("show")["settings"])) != 0 || len(value.Obj(value.Obj(invoke("show", "--expanded")["settings"])["processes"])) != 6 {
+		t.Fatal("scope expansion")
+	}
+	path := filepath.Join(dir, "skills.json")
+	if err := os.WriteFile(path, []byte(`["dk-workflows:dk-issue"]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if invoke("preflight", "--process", "issue", "--available", path)["ready"] != true || invoke("preflight", "--available", path)["ready"] != false {
+		t.Fatal("process scope ignored")
+	}
+}
