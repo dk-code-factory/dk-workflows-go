@@ -285,6 +285,11 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 				return nil, err
 			}
 			result := value.Map{"job": job}
+			if handoff, err := s.Queue.Handoff(ctx, job.ID); err != nil {
+				return nil, err
+			} else if handoff != nil {
+				result["handoff"] = handoff
+			}
 			if blocker := plugin.ServiceBlocker(s.Locations, job.Workflow); blocker != nil {
 				result["blocker"] = blocker
 			}
@@ -414,6 +419,18 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 			fresh, err := outstanding(s.Locations, c.Repository, id, in, linked)
 			if err != nil || len(fresh.operations) != 0 {
 				return "interrupted"
+			}
+			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || t.Kind == "issue" && linked != "") {
+				reason = "pr_handoff"
+				n := c.Spec.PR
+				if t.Kind == "issue" {
+					if _, err = fmt.Sscanf(linked, "https://"+c.Repository+"/pull/%d", &n); err != nil || linked != fmt.Sprintf("https://%s/pull/%d", c.Repository, n) {
+						return "interrupted"
+					}
+				}
+				if err = s.Queue.TrackPull(ctx, c, n); err != nil {
+					return "interrupted"
+				}
 			}
 			reason = "workflow_" + state
 			return state

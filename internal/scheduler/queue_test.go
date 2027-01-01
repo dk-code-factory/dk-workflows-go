@@ -411,3 +411,29 @@ func TestInstallationPin(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestIssueBranchReservation(t *testing.T) {
+	t.Parallel()
+	s := open(t, storage.Locations{Home: t.TempDir()})
+	ctx := t.Context()
+	issue := spec("issue")
+	issue.Trigger = &Trigger{Kind: "issue", Number: 7, Source: value.MustDigest("source")}
+	j := submit(t, s, issue)
+	c, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow := spec("maintenance")
+	follow.PR = 9
+	follow.Branch = "dk-workflows/" + j.ID
+	next := submit(t, s, follow)
+	if _, err = s.Claim(ctx); !errors.Is(err, ErrIdle) {
+		t.Fatal("PR raced the original issue", err)
+	}
+	if err = s.Finish(ctx, c, "blocked"); err != nil {
+		t.Fatal(err)
+	}
+	if claim, err := s.Claim(ctx); err != nil || claim.ID != next.ID {
+		t.Fatal(claim, err)
+	}
+}

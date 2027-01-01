@@ -57,6 +57,20 @@ func pullAdmission(g servicepolicy.Gate, dir string, updated int64) (submission,
 }
 
 func (s *Server) intakePull(ctx context.Context, p scheduler.Poll, gate servicepolicy.Gate, v github.Change) error {
+	if v.Pull != nil && v.State == "closed" && servicepolicy.Check(gate.Bind(ctx), p.Repository, "monitor_merges") == nil {
+		needed, err := s.Queue.NeedsMerge(ctx, p.Repository, v.Number)
+		if err != nil || !needed {
+			return err
+		}
+		row, err := github.MergedRevision(gate.Bind(ctx), s.GitHub(p.Repository, p.Directory), p.Repository, v.Number)
+		if err != nil || row == nil {
+			return err
+		}
+		if err := servicepolicy.Check(gate.Bind(ctx), p.Repository, "monitor_merges"); err != nil {
+			return err
+		}
+		return s.Queue.SaveMerge(ctx, p.Repository, v.Number, row)
+	}
 	if v.Pull == nil || v.State != "open" || v.Updated.IsZero() {
 		return nil
 	}

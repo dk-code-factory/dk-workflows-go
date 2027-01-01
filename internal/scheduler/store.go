@@ -151,7 +151,7 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(singleton,capacity) VALUES(1,?)", capacity); err != nil {
 			return err
 		}
-	case 1, 2, 3, 4, 5, 6, 7:
+	case 1, 2, 3, 4, 5, 6, 7, 8:
 		var stored int
 		if err = tx.QueryRowContext(ctx, "SELECT capacity FROM settings WHERE singleton=1").Scan(&stored); err != nil {
 			return err
@@ -196,6 +196,11 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
 	}
 	if version < 7 {
 		if _, err = tx.ExecContext(ctx, limitSchema); err != nil {
+			return err
+		}
+	}
+	if version < 8 {
+		if _, err = tx.ExecContext(ctx, handoffSchema); err != nil {
 			return err
 		}
 	}
