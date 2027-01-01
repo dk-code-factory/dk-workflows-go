@@ -111,7 +111,7 @@ func (r *Runtime) followups(ctx context.Context, action string, input, options v
 	if err := (github.LifecyclePin{Pull: p}).Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil {
 		return nil, err
 	}
-	if err := inspection.CheckJournal(journal); err != nil {
+	if err := inspection.CheckJournal(ctx, journal); err != nil {
 		return nil, err
 	}
 	return report, nil

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,18 +15,19 @@ import (
 
 // FindingSource carries discussion identity without retaining any revision text.
 type FindingSource struct {
-	Reference      string `json:"reference"`
-	Kind           string `json:"kind"`
-	ID             int    `json:"id"`
-	NodeID         string `json:"nodeId"`
-	URL            string `json:"url"`
-	CreatedAt      string `json:"createdAt"`
-	ReviewCommit   string `json:"reviewCommit,omitempty"`
-	Thread         string `json:"thread,omitempty"`
-	Parent         int    `json:"parent,omitempty"`
-	OriginalInline bool   `json:"originalInline,omitempty"`
-	Resolved       bool   `json:"resolved,omitempty"`
-	Outdated       bool   `json:"outdated,omitempty"`
+	Reference      string   `json:"reference"`
+	Kind           string   `json:"kind"`
+	ID             int      `json:"id"`
+	NodeID         string   `json:"nodeId"`
+	URL            string   `json:"url"`
+	CreatedAt      string   `json:"createdAt"`
+	LinkedCommits  []string `json:"linkedCommits"`
+	ReviewCommit   string   `json:"reviewCommit,omitempty"`
+	Thread         string   `json:"thread,omitempty"`
+	Parent         int      `json:"parent,omitempty"`
+	OriginalInline bool     `json:"originalInline,omitempty"`
+	Resolved       bool     `json:"resolved,omitempty"`
+	Outdated       bool     `json:"outdated,omitempty"`
 }
 
 type FindingResolution struct {
@@ -53,6 +56,7 @@ func ReviewAnchors(ctx context.Context, api API, p Pull, discussion value.Map) (
 			return errors.New("missing or duplicate discussion identity")
 		}
 		bodies[s.Reference] = value.String(body)
+		s.LinkedCommits = linkedCommits(p.Host, bodies[s.Reference])
 		result.Sources[s.Reference] = s
 		return nil
 	}
@@ -212,4 +216,24 @@ func reportHead(p Pull, r reviewRevision, pushes []value.Map) (string, string, s
 		return "", "", ""
 	}
 	return sha, url, push
+}
+
+// Permalinks are candidates for inspection only. They cannot establish
+// a review binding or prove when a finding was introduced.
+var discussionURL = regexp.MustCompile(`https://[^\s<>\[\]()]+`)
+var commitPath = regexp.MustCompile(`^/[^/]+/[^/]+/(?:commit|pull/[0-9]+/commits)/([0-9a-f]{40})$`)
+
+func linkedCommits(host, body string) []string {
+	ids := []string{}
+	for _, raw := range discussionURL.FindAllString(body, -1) {
+		u, err := url.Parse(strings.TrimRight(raw, ".,;"))
+		if err != nil || u.User != nil || !strings.EqualFold(u.Hostname(), host) {
+			continue
+		}
+		if m := commitPath.FindStringSubmatch(u.EscapedPath()); m != nil {
+			ids = append(ids, m[1])
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
