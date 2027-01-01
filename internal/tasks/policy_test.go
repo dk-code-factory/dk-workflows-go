@@ -247,3 +247,32 @@ func TestTaskLegacyPermissionDefault(t *testing.T) {
 		t.Fatal("accepted additional permission")
 	}
 }
+
+func TestBoundRoleSelection(t *testing.T) {
+	t.Parallel()
+	l := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	local := value.Map{"default": value.Map{"override": "selected"}, "failure-diagnosis": value.Map{"append": "sibling"}}
+	selection := value.Map{"role": "default", "behavior": local}
+	definition := value.Map{"skill_identity": "dk-workflows:dk-ci", "behavior": selection}
+	bind := func() (value.Map, error) {
+		spec := value.Map{"repository": "github.com/o/r", "task": value.Map{"id": "check", "instructions": "original"}, "options": value.Map{}}
+		return spec, bindTaskBehavior(l, spec, definition)
+	}
+	spec, err := bind()
+	if err != nil || len(value.Obj(value.Obj(spec["behavior_configuration"])["behavior"])) != 1 || len(local) != 2 {
+		t.Fatal(spec, err)
+	}
+	local["failure-diagnosis"] = value.Map{"append": "different sibling"}
+	if next, err := bind(); err != nil || !value.Equal(next, spec) {
+		t.Fatal(next, err)
+	}
+	local["failure-diagnosis"] = value.Map{"append": " "}
+	if _, err := bind(); err == nil {
+		t.Fatal("invalid sibling silently dropped")
+	}
+	delete(local, "failure-diagnosis")
+	selection["extra"] = true
+	if _, err := bind(); err == nil {
+		t.Fatal("unsupported selection key accepted")
+	}
+}

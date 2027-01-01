@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -78,20 +79,15 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 	}
 	if raw := spec["behavior_configuration"]; raw != nil {
 		selection := value.Obj(raw)
-		if !value.Text(selection["skill"]) || !value.Text(selection["role"]) || selection["upstream"] != nil && !value.Text(selection["upstream"]) {
-			return nil, errors.New("invalid task behavior selection")
-		}
-		for _, name := range []string{"options", "behavior"} {
-			if v, ok := selection[name]; ok && value.Obj(v) == nil {
-				return nil, errors.New("invalid task behavior options")
-			}
+		if err := validateBehaviorSelection(selection); err != nil {
+			return nil, err
 		}
 		result, err := p.loader.Behavior(value.String(selection["skill"]), value.String(selection["role"]), repo, value.String(selection["upstream"]), value.Obj(selection["behavior"]), value.Obj(selection["options"]))
 		if err != nil {
 			return nil, err
 		}
 		if value.MustDigest(result.Prompt) != options["behavior"] {
-			return nil, errors.New("consumed task role behavior changed")
+			return nil, diagnostics.Bind(errors.New("consumed task role behavior changed"), "stale_inputs")
 		}
 	}
 	if err := validateSkillOptions(p.loader, spec, repo); err != nil {
@@ -405,4 +401,23 @@ func sameTaskOptions(current value.Map, retained any) bool {
 		current["permissions"] = value.Obj(retained)["permissions"]
 	}
 	return value.Equal(current, retained)
+}
+
+func validateBehaviorSelection(selection value.Map) error {
+	for key := range selection {
+		switch key {
+		case "skill", "role", "upstream", "behavior", "options":
+		default:
+			return errors.New("unknown task behavior selection field")
+		}
+	}
+	if !value.Text(selection["skill"]) || !value.Text(selection["role"]) || selection["upstream"] != nil && !value.Text(selection["upstream"]) {
+		return errors.New("invalid task behavior selection")
+	}
+	for _, name := range []string{"options", "behavior"} {
+		if v, ok := selection[name]; ok && value.Obj(v) == nil {
+			return errors.New("invalid task behavior options")
+		}
+	}
+	return nil
 }
