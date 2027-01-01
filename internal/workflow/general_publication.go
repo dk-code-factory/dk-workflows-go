@@ -212,6 +212,11 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 			!publicationPayloadMatches(raw, a) {
 			return errors.New("journaled payload differs from authorized publication")
 		}
+		if kind == "request-review" && request.selectedFinalizer {
+			if err := r.checkFixReview(call, request, a, operation["status"] == "prepared"); err != nil {
+				return err
+			}
+		}
 		if kind == "request-review" && a["selection_digest"] != nil && operation["status"] == "prepared" {
 			if err := r.verifySelection(call, a, request.Invocation.Options); err != nil {
 				return err
