@@ -134,6 +134,7 @@ type Request struct {
 	integrationOwn            []integrationUse
 }
 type Outcome struct {
+	reconciledDecisions   value.Map
 	incomingProof         *incomingProof
 	ID                    string           `json:"id"`
 	Complete              bool             `json:"complete"`
@@ -940,6 +941,7 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	if err != nil {
 		return request, err
 	}
+	request = bindDecisionHandoff(ctx, request)
 	if managed, ok := e.Worker.(*ManagedWorker); ok {
 		request, err = managed.prepareSourceReassessment(ctx, request)
 		if err != nil {
@@ -1082,6 +1084,9 @@ func (e *Engine) runPlan(ctx context.Context, request Request, ancestors []strin
 }
 
 func (e *Engine) planRound(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if request.Invocation.Skill == fixOwner {
+		ctx = context.WithValue(ctx, decisionHandoffKey{}, decisionHandoff{assignment: request.Invocation.Instructions})
+	}
 	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -1142,6 +1147,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if err != nil {
 		return aggregate(request.ID, append(outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
+	ctx = advanceDecisions(ctx, body)
 	ended, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
 	outcomes = append(outcomes, ended.outcomes...)
 	missing := append(started.missing, ended.missing...)
@@ -1282,7 +1288,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					o, err = e.execute(integrateOutcomes(ctx, selected), child, ancestors)
 				}
 				o.ID = id
-				o.Optional = optionalTask(call, err)
+				o.Optional = optionalTask(call, err) && !errors.Is(err, errDecisionQuestions)
 				o.configuredReview = role == "reviewer" || call.Skill == "dk-workflows:dk-pr-reviewers-run"
 				if err != nil {
 					o.Complete = false
@@ -1305,6 +1311,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 			all = projectRejectedFindings(all, rejected)
 			copy(parent.incomingStart, projectRejectedFindings(parent.incomingStart, rejected))
 		}
+		ctx = advanceDecisions(ctx, outcomes)
 		all = append(all, outcomes...)
 		for n, call := range group {
 			delete(changed, e.integrationChildID(parent, call, index+n))
