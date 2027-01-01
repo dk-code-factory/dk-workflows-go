@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "noop", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -78,7 +78,10 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					return []any{pull()}, nil
 				case strings.Contains(path, "actions/runs?"):
 					listings++
-					if mode == "late-gate" && listings == 1 {
+					if mode == "lost-listing" && sends > 0 {
+						return nil, errors.New("listing unavailable")
+					}
+					if mode == "noop" || mode == "late-gate" && listings == 1 {
 						return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
 					}
 					return value.Map{"total_count": 1, "workflow_runs": []any{run()}}, nil
@@ -190,6 +193,34 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 			}
 			out, err := engine.Execute(ctx, request)
+			if mode == "lost-listing" {
+				results := out.Report["tasks"].([]Outcome)
+				last := results[len(results)-1].Report
+				if err == nil || sends != 1 || last["status"] != "blocked" || last["noop"] != nil || len(value.List(last["operations"])) != 1 {
+					t.Fatal(last, err, sends)
+				}
+				return
+			}
+			if mode == "noop" || mode == "clean" || mode == "new-target" {
+				results := out.Report["tasks"].([]Outcome)
+				last := results[len(results)-1].Report
+				if last["pr"] != r.PR || last["head"] != head || last["ci_success"] != nil {
+					t.Fatal(last, err)
+				}
+				if mode == "new-target" {
+					if last["status"] != "blocked" || !value.Text(last["operation"]) || last["noop"] != nil {
+						t.Fatal(last)
+					}
+				} else if last["status"] != "verified" || last["noop"] != (mode == "noop") || !value.Equal(last["eligible_runs_remaining"], 0) || len(value.List(last["operations"])) != sends {
+					t.Fatal(last)
+				}
+				if mode == "noop" {
+					if err != nil || !out.Complete || listings != 2 || sends != 0 {
+						t.Fatal(out, err, listings, sends)
+					}
+					return
+				}
+			}
 			if mode == "late-gate" && (listings != 2 || sends != 0 || err == nil) {
 				t.Fatal(listings, sends, err)
 			}
