@@ -2273,19 +2273,25 @@
     },
     {
       "acceptanceTests": [
-        "internal/tasks.TestFrozenPythonCaptureAndUnestablishedReviewEvidence"
+        "internal/tasks.TestFrozenPythonCaptureAndUnestablishedReviewEvidence",
+        "internal/tasks.TestCaptureGitPins",
+        "internal/tasks.TestResourcePreservesAdmittedFingerprint",
+        "internal/tasks.TestResourceRejectsAcyclicSymlinkAmplification",
+        "internal/tasks.TestCapturePolicyInputs",
+        "internal/tasks.TestBehaviorAssetCapture",
+        "internal/tasks.TestResourceRejectsInvalidUTF8AndHonorsCancellation"
       ],
       "goImplementation": [
         "internal/tasks/capture.go",
         "internal/integrations/documentation.go",
         "internal/decisions/documentation.go"
       ],
-      "issue": 256,
+      "issue": 534,
       "kind": "runtime",
       "path": "runtime/task_capture.py",
-      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. The Go scoped integration broker also binds original versioned documentation content and retains bounded historical proof. Standalone assignments revalidate live policy, resources and selected behavior.",
+      "scope": "Exact resource bytes, executable and symlink identity, assigned paths and Git trees, binary diff and optional history and commit sensitivity. Full object IDs use validated batch resolution for each capture. Symbolic pins resolve again on subsequent captures. No Git results shared across mutable worktree contexts. Live policy and native contracts remain bound to the fingerprint.",
       "source_sha256": "87e7178f21cf1713250ddc47484f3206c9c893a20b2eea3ca42c7de807403512",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "resource",
         "_packed_refs_safe",
