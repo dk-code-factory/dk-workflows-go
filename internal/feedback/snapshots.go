@@ -104,14 +104,7 @@ func (s Snapshots) save(kind string, snapshot value.Map) (value.Map, error) {
 	if err != nil || len(data) > snapshotLimit {
 		return nil, errors.New("invalid or oversized snapshot")
 	}
-	base, err := s.root()
-	if err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(base, 0700); err != nil {
-		return nil, err
-	}
-	dir, err := os.MkdirTemp(base, "workflow-")
+	dir, err := s.allocate()
 	if err != nil {
 		return nil, err
 	}
@@ -130,15 +123,9 @@ func (s Snapshots) load(kind string, input value.Map) (value.Map, error) {
 	if input["contract"] == nil {
 		return input, nil
 	}
-	base, err := s.root()
-	if err != nil {
-		return nil, err
-	}
 	path := value.String(input["path"])
-	dir := filepath.Dir(path)
-	resolved, err := storage.PrivateRoot(dir, s.Directory)
-	if err != nil || resolved != dir || filepath.Clean(path) != path || filepath.Dir(dir) != base || !strings.HasPrefix(filepath.Base(dir), "workflow-") || filepath.Base(path) != kind+".json" {
-		return nil, errors.New("snapshot outside private operation")
+	if err := s.owned(path, kind+".json"); err != nil {
+		return nil, err
 	}
 	data, mode, err := storage.ReadRegular(path, snapshotLimit)
 	if err != nil || mode.Perm()&0077 != 0 || input["sha256"] != value.Hash(data) || !value.Equal(input["bytes"], len(data)) {
@@ -241,4 +228,28 @@ func (s Snapshots) Conversation(ctx context.Context, input value.Map) (value.Map
 		prior = digest
 	}
 	return nil, errors.New("top-level PR conversation changed during fetch")
+}
+
+func (s Snapshots) allocate() (string, error) {
+	base, err := s.root()
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(base, 0700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, "workflow-")
+}
+func (s Snapshots) owned(path, filename string) error {
+	base, err := s.root()
+	if err != nil {
+		return err
+	}
+
+	dir := filepath.Dir(path)
+	resolved, err := storage.PrivateRoot(dir, s.Directory)
+	if err != nil || resolved != dir || filepath.Clean(path) != path || filepath.Dir(dir) != base || !strings.HasPrefix(filepath.Base(dir), "workflow-") || filepath.Base(path) != filename {
+		return errors.New("snapshot outside private operation")
+	}
+	return nil
 }

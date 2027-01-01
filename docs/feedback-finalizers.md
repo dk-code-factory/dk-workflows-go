@@ -211,3 +211,26 @@ dk-workflows feedback threads --input "$work/options.json" > "$work/threads.json
 jq '{snapshot: ., artifact: true}' "$work/threads.json" > "$work/request.json"
 dk-workflows feedback conversation --pr "$(jq -r .pr "$work/threads.json")" --input "$work/request.json"
 ```
+
+## Shared evidence
+
+Use `feedback collect` with a canonical PR URL. The optional input object can
+supply `threads` and `conversation` snapshots or receipts. The command collects
+any missing snapshot. Set `instructions` to an array of file paths for private
+copies. Relative paths use the requested checkout directory.
+
+```sh
+umask 077
+work=$(mktemp -d)
+printf '%s\n' '{"instructions":["AGENTS.md"]}' > "$work/input.json"
+dk-workflows feedback collect --pr "$pr" --input "$work/input.json" > "$work/receipt.json"
+jq '{handoff:.path,sha256,head,role:"feedback"}' "$work/receipt.json" > "$work/view.json"
+dk-workflows feedback view --pr "$pr" --input "$work/view.json"
+dk-workflows feedback verify --pr "$pr" --input "$work/view.json"
+```
+
+Both `feedback` and `decisions` views retain resolved discussion. The feedback
+view adds unresolved thread IDs. Viewing checks the stored bytes and subject.
+Verification also reads GitHub again and follows the original instruction
+paths. Recollect and reassess when a check fails. Verification does not
+authorize publication.
