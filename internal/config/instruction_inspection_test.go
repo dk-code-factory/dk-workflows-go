@@ -90,3 +90,37 @@ func TestInstructionSelectionReadiness(t *testing.T) {
 		t.Fatal(item, err)
 	}
 }
+
+func TestInstructionPolicyOrdering(t *testing.T) {
+	t.Parallel()
+	ctx, l, dir, repo := t.Context(), loader(t), t.TempDir(), "github.com/o/r"
+	setupFile(t, dir, "a,b.md", "one")
+	setupFile(t, dir, "文😀.txt", "two")
+	path, err := l.admissionPath(repo, "instruction-sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fixed SHA-256 of the sorted revision-1 JSON, including its ASCII
+	// escapes, punctuation in names and default separator spaces.
+	const expected = "d6af342f16b0852a6eb397c396243aa8f39ee71feaccca4bced1de0fd4faf54a"
+	include, exclude := []any{"文😀.txt", "a,b.md"}, []any{"CLAUDE.md", "AGENTS.md"}
+	for range 2 {
+		raw := value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": "custom", "include": include, "exclude": exclude}}
+		if err = storage.Write(path, raw); err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.TaskGuidance(ctx, dir, repo)
+		if err != nil || got.Binding["fingerprint"] != expected {
+			t.Fatal(got, err)
+		}
+		if saved, err := storage.Read(path); err != nil || !value.Equal(raw, saved) {
+			t.Fatal("inspection rewrote policy", saved, err)
+		}
+		include[0], include[1] = include[1], include[0]
+		exclude[0], exclude[1] = exclude[1], exclude[0]
+	}
+	setupFile(t, dir, "文😀.txt", "changed")
+	if got, err := l.TaskGuidance(ctx, dir, repo); err != nil || got.Binding["fingerprint"] == expected {
+		t.Fatal(got, err)
+	}
+}

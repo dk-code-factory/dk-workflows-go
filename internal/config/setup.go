@@ -64,6 +64,7 @@ func decodeSourcePolicy(repository string, raw value.Map) (SourcePolicy, error) 
 			seen[s] = true
 			paths = append(paths, s)
 		}
+		sort.Strings(paths)
 		if key == "include" {
 			p.Include = paths
 		} else {
