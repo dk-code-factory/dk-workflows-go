@@ -281,6 +281,7 @@ func TestBoundRoleSelection(t *testing.T) {
 func TestCapturePolicyInputs(t *testing.T) {
 	t.Parallel()
 	_, spec, _ := testStore(t)
+	ctx := WithTaskPolicy(t.Context(), config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, t.TempDir())
 	git := value.Map{"checkout": t.TempDir(), "target": "main", "head": "HEAD", "base": "main"}
 	for _, patch := range []value.Map{
 		{"git": false}, {"git": nil}, {"git": value.Merge(git, value.Map{"checkout": ""})},
@@ -291,7 +292,7 @@ func TestCapturePolicyInputs(t *testing.T) {
 	} {
 		draft := value.Merge(spec, patch)
 		value.Obj(draft["skill"])["resources"] = value.Map{"missing": filepath.Join(t.TempDir(), "absent")}
-		if _, err := CaptureSpec(t.Context(), draft); err == nil || os.IsNotExist(err) {
+		if _, err := CaptureSpec(ctx, draft); err == nil || os.IsNotExist(err) {
 			t.Fatalf("failed to reject before capture %v: %v", patch, err)
 		}
 	}

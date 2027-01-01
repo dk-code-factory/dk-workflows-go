@@ -60,18 +60,20 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 	if spec["behavior_assets"] != nil && spec["behavior_configuration"] == nil {
 		return nil, errors.New("behavior assets require live role selection")
 	}
-	options := value.Obj(spec["options"])
-	if invocation, ok := options["invocation"]; ok {
-		if _, err := config.ParseInvocation(invocation); err != nil {
-			return nil, err
-		}
-	}
 	p, ok := ctx.Value(taskPolicyKey{}).(taskPolicy)
 	if !ok {
 		if spec["instruction_policy"] != nil || spec["behavior_configuration"] != nil || spec["skill_options_configuration"] != nil || spec["skill_configuration"] != nil || spec["configuration"] != nil {
 			return nil, errors.New("live task policy required for captured configuration")
 		}
 		return nil, nil
+	}
+	// Standalone assignments carry user invocation syntax. Internal managed
+	// captures already hold the resolved invocation with default fields.
+	options := value.Obj(spec["options"])
+	if invocation, ok := options["invocation"]; ok {
+		if _, err := config.ParseInvocation(invocation); err != nil {
+			return nil, err
+		}
 	}
 	live, err := p.guidance(ctx, spec, repo)
 	if err != nil {
