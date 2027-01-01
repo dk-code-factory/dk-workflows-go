@@ -518,7 +518,7 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {
-		verified, verifyErr := ci.Classify(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, func(call context.Context) (value.Map, error) {
+		verified, verifyErr := ci.ClassifyFailure(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, result, func(call context.Context) (value.Map, error) {
 			reader := r.evidenceReader()
 			primary, err := reader.observeRoundFlakes(call, request, pin, result)
 			if err != nil || primary != nil {

@@ -151,7 +151,7 @@ func TestPRFlakes(t *testing.T) {
 		t.Fatal(got, err, searches)
 	}
 	issue["state"] = "closed"
-	got, err = classify()
+	got, err = r.evidenceReader().learnPRFlakes(ci.WithoutDiscovery(ctx), Request{}, pin, snapshot)
 	if err != nil || got["result"] != "failure" || searches != 1 || reads != 3 {
 		t.Fatal(got, err, searches, reads)
 	}

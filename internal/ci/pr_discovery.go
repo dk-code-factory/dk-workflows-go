@@ -132,16 +132,31 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if len(targets) == 0 {
 		return nil, nil
 	}
+	partial, _ := ctx.Value(diagnosticsKey{}).(value.Map)
+	if partial == nil {
+		partial = value.Map{}
+	}
+	evidencePath, err := r.evidenceFile(evidence)
+	if err != nil {
+		return nil, err
+	}
+	partial["evidence_file"] = evidencePath
 	refresh := func(numbers []int) (value.Map, error) {
 		verified, err := r.Synchronize(ctx, api, numbers, targets)
 		if err != nil {
 			return nil, err
 		}
-		return evaluate(snapshot, evidence, verified, r.Repository, exceptions, managed), nil
+		decision := evaluate(snapshot, evidence, verified, r.Repository, exceptions, managed)
+		decision["evidence_file"] = evidencePath
+		partial["blockers"], partial["issue_errors"] = decision["blockers"], decision["issue_errors"]
+		return decision, nil
 	}
 	decision, err := refresh(nil)
 	if err != nil {
 		return nil, err
+	}
+	if ctx.Value(skipDiscoveryKey{}) == true {
+		return decision, nil
 	}
 	missing := []value.Map{}
 	seen := map[string]bool{}
@@ -179,6 +194,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if err != nil {
 		return nil, err
 	}
+	partial["targets_file"] = path
 	claim := value.Map{"head": snapshot["head"], "status": "running", "started_at": time.Now().UTC().Format(time.RFC3339Nano), "targets_file": path, "target_count": len(missing)}
 	duplicate := errors.New("scan already claimed")
 	err = r.update(ctx, func(data value.Map) error {
@@ -211,6 +227,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 			claim["registry_status"] = "pending"
 		}
 	}()
+	partial["discovery"] = claim
 	decision["discovery"] = claim
 	issues, err := r.searchTests(ctx, api, missing, limit)
 	if err != nil {

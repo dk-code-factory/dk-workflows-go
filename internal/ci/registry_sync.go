@@ -101,6 +101,17 @@ func (r Registry) Synchronize(ctx context.Context, api github.API, numbers []int
 		if err != nil || !value.Equal(issue["number"], n) || !strings.EqualFold(value.String(issue["html_url"]), link) || issue["pull_request"] != nil || issue["state"] != "open" && issue["state"] != "closed" || !value.Text(issue["updated_at"]) {
 			unavailable = append(unavailable, link)
 			failures[link] = "issue unavailable or identity changed"
+			if errors.Is(err, context.DeadlineExceeded) {
+				failures[link] = "issue request timed out"
+			}
+			if partial, _ := ctx.Value(diagnosticsKey{}).(value.Map); partial != nil {
+				known := value.Obj(partial["issue_errors"])
+				if known == nil {
+					known = value.Map{}
+					partial["issue_errors"] = known
+				}
+				known[link] = failures[link]
+			}
 			continue
 		}
 		live[link] = issue

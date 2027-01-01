@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -57,6 +58,7 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 	head := flags.String("head", "", "full pinned commit SHA")
 	upstream := flags.String("upstream", "", "inherited repository identity")
 	options := flags.String("options", "", "invocation-local CI options JSON")
+	noDiscovery := flags.Bool("no-discovery", false, "refresh linked issues without searching for new ones")
 	flakeOptions := flags.String("flake-options", "", "invocation-local flake discovery options JSON file")
 	rerun := flags.String("rerun-operation", "", "verified rerun operation file")
 	retry := flags.Bool("retry-denied", false, "retry after repairing read access")
@@ -90,6 +92,9 @@ func waitCommand(ctx context.Context, args []string, out, diagnostics io.Writer,
 	flakes, err := read(*flakeOptions)
 	if err != nil {
 		return err
+	}
+	if *noDiscovery {
+		ctx = ci.WithoutDiscovery(ctx)
 	}
 	report, err := r.WaitCIWithFlakes(ctx, *head, *rerun, settings, flakes, *retry, func(event value.Map) { _ = progress.Encode(event) })
 	if report != nil {

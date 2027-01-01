@@ -1230,18 +1230,23 @@
         "internal/workflow.TestCombinedCIExceptions",
         "internal/workflow.TestLiveCIExceptions",
         "internal/ci.TestScopedExceptionReceipt",
-        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt"
+        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt",
+        "internal/ci.TestClassificationDiagnostics",
+        "internal/ci.TestIssueTimeoutDiagnostics",
+        "internal/ci.TestClassificationDeadline"
       ],
       "goImplementation": [
         "internal/ci/policy.go",
         "internal/workflow/flake_ci.go",
         "internal/ci/pr_discovery.go",
-        "internal/workflow/pr_flakes.go"
+        "internal/workflow/pr_flakes.go",
+        "internal/ci/classification.go",
+        "internal/ci/registry_sync.go"
       ],
-      "issue": 552,
+      "issue": 554,
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
-      "scope": "Exact-head managed proof, scoped pipeline and test exceptions, targeted registry fallback, mixed per-failure receipts and post-refresh policy and attempt checks. Discovery controls and partial timeout evidence remain outstanding.",
+      "scope": "Exact-head managed proof, scoped pipeline and test exceptions, registry discovery controls and mixed per-failure receipts. Deadline failures retain evidence references, issue errors and blockers. Targeted historical discovery and interruption during current job collection remain outstanding.",
       "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
       "status": "partial",
       "symbols": [
