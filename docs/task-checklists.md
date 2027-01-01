@@ -517,3 +517,23 @@ If the host supplies tool observations, it must supply a complete inventory.
 Otherwise the child results must report required driver completion.
 The command reads supplied capabilities only. It launches no work and
 grants no permission. Live execution still checks the actual host and results.
+
+## Historical alternatives assignments
+
+Preparation and reopening recognize the older architecture names for
+alternatives skills, stage inputs and owner settings. Conflicting aliases
+block the assignment. Reading a saved definition leaves its original
+record and attempt history intact.
+
+For a descriptor with references to a renamed upstream distribution,
+project the replacement paths into a separate file for review.
+
+```sh
+dk-workflows task convert-descriptor --input old.json \
+  --distribution-root /absolute/path/to/dk-workflows > converted.json
+```
+
+Only exact bundled resource and instruction paths under that directory
+are translated. Omit the root to convert contract names alone. The command
+does not load those files or change the task store. Ordinary preparation
+still verifies the selected resources and current governing inputs.
