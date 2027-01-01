@@ -37,6 +37,7 @@ var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-
 
 var intake = []string{"incoming_prs", "owned_prs", "propose_improvements", "initiate_improvements", "requested"}
 var actions = []string{
+	"release_preview",
 	"repair_regressions",
 	"generate_draft", "create_issues", "edit_issues", "edit_code", "push_commits", "create_prs", "edit_pr", "mark_ready",
 	"respond_to_feedback", "resolve_threads", "dismiss_suggestions", "request_reviews", "post_review",

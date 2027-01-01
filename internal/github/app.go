@@ -178,13 +178,17 @@ func permissions(p servicepolicy.Policy) value.Map {
 		"contents":      {"push_commits"},
 		"issues":        {"create_issues", "edit_issues"},
 		"pull_requests": {"create_prs", "edit_pr", "mark_ready", "respond_to_feedback", "resolve_threads", "request_reviews", "post_review", "approve_prs"},
-		"actions":       {"approve_fork_ci", "rerun_ci"},
+		"actions":       {"approve_fork_ci", "rerun_ci", "release_preview"},
 	} {
 		for _, flag := range flags {
 			if p.Permissions[flag] {
 				out[key] = "write"
 			}
 		}
+	}
+	if p.Releases == "automatic" || p.Releases == "explicit" {
+		out["actions"] = "write"
+		out["environments"] = "read"
 	}
 	if p.Merge == "explicit" || p.Merge == "repository_rules" || p.Merge == "owner_approval" || p.Releases == "automatic" || p.Releases == "explicit" {
 		out["contents"] = "write"

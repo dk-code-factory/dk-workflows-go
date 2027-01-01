@@ -54,6 +54,9 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 		return bot, nil
 	}
 	args := []string{"api", "--hostname", c.Host, "--method", method, path, "-H", "Accept: application/vnd.github+json"}
+	if method == "POST" && strings.HasSuffix(path, "/dispatches") {
+		args = append(args, "-H", "X-GitHub-Api-Version: 2026-03-10")
+	}
 	var input []byte
 	var e error
 	if body != nil {

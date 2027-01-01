@@ -82,7 +82,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		if !ok || id == "" {
 			return errors.New("initial publication outside service repository")
 		}
-	case "create-issue", "update-issue":
+	case "create-issue", "update-issue", "release-dispatch":
 		if target != g.repo {
 			return errors.New("issue publication outside service repository")
 		}
@@ -112,6 +112,27 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		if g.Issue() != "" {
 			return Check(ctx, g.repo, "generate_draft", "create_prs", "push_commits")
 		}
+	case "release-dispatch":
+		route := value.String(approved["route"])
+		if g.event != "requested" || !value.Text(approved["approval"]) || !value.Text(approved["source"]) {
+			return errors.New("invalid release dispatch authority")
+		}
+		switch approved["workflow"] {
+		case "release-dry-run.yml":
+			if route != "prepare" {
+				return errors.New("invalid preview route")
+			}
+			if err := Check(ctx, g.repo, "release_preview"); err != nil {
+				return err
+			}
+		case "release.yml":
+			if route != "automatic" && route != "explicit" {
+				return errors.New("invalid publication route")
+			}
+		default:
+			return errors.New("unknown release workflow")
+		}
+		return g.Release(route)
 	case "post-review":
 		if approved["event"] == "APPROVE" {
 			return Check(ctx, g.repo, "post_review", "approve_prs")
