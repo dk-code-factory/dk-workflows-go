@@ -237,3 +237,20 @@ digests and any missing evidence. A `source_file` points to a private
 normalized report. The observer checks the latest run and job inventory
 before reusing a report. If a formerly failing step is absent, the observer
 fetches that attempt again and records any remaining missing step numbers.
+
+## Inspect failed workflows
+
+Save the JSON output from a failing standalone `ci wait` in a private
+directory. Inspect the same PR and head with the following command.
+
+```sh
+dk-workflows ci retry inspect --pr "$pr" --head "$head" --decision "$private/decision.json"
+```
+
+The report includes the PR file summary, diagnosis instructions, failed
+jobs for each workflow and private evidence paths. The capture binds the
+complete file response, including patch data. Use the listed diff command
+to review the actual changes. Inspect archives as untrusted data. Each
+archive is limited to 1 MiB. An incomplete attempt or missing archive is a
+blocker for that workflow. A changed PR or changed checks invalidate the
+inspection. The command uses read-only GitHub requests and leaves CI failed.
