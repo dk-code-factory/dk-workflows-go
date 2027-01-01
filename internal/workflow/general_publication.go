@@ -151,6 +151,12 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 	}
 	if operation == nil {
 		for _, row := range operations {
+			if !automatic && kind == "merge-pr" && row["status"] == "pending" && value.Obj(row["request"])["kind"] == "ci-approve" {
+				if _, err := journal.Execute(ctx, value.String(row["operation"]), publication.ForkCI{API: r.API, ReconcileOnly: true}, true); err != nil {
+					return Outcome{ID: request.ID, Report: value.Map{"publication_operation": row["operation"]}}, err
+				}
+				continue
+			}
 			if journal.Blocks(ctx, row, kind) {
 				return Outcome{ID: request.ID}, &publication.Diagnostic{Code: "publication_uncertain", Operation: value.String(row["operation"])}
 			}
@@ -181,6 +187,14 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 			return Outcome{ID: request.ID}, err
 		}
 		approved["access_proof"], approved["owner_policy"], approved["actor_id"] = value.MustDigest(access), owner, access["actor"]
+		if kind == "merge-pr" && !automatic {
+			if err = r.checkPublicationAction(ctx, request, approved, access); err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+			if err = r.directMergeCI(ctx, request, approved); err != nil {
+				return Outcome{ID: request.ID, State: "blocked"}, err
+			}
+		}
 	} else {
 		owner = value.String(approved["owner_policy"])
 	}

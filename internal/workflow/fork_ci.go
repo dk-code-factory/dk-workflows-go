@@ -163,6 +163,9 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 		if err := pin.Check(current, true, true, true); err != nil {
 			return "", err
 		}
+		if err := r.checkMergeGate(request, current.Pull); err != nil {
+			return "", err
+		}
 		if current.Pull.AuthorID != p.AuthorID {
 			return "", errors.New("PR author changed since incoming review")
 		}

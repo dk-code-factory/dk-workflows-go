@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "reference", "active-claim", "noop", "late-author", "late-description", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "direct", "direct-invalid", "direct-denied", "direct-moved", "direct-no-gate", "direct-finding", "reference", "active-claim", "noop", "late-author", "late-description", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -67,6 +67,9 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					if mode == "late-author" && listings >= 2 {
 						result["user"] = value.Map{"id": 8}
 					}
+					if mode == "direct-moved" && listings > 0 {
+						value.Obj(result["head"])["sha"] = strings.Repeat("f", 40)
+					}
 					if mode == "description" && reviewed > 0 || mode == "late-description" && listings >= 2 {
 						result["body"] = "Changed review requirements"
 					}
@@ -79,6 +82,13 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": head, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false, "endCursor": nil}}}}}}, nil
 				case strings.HasPrefix(path, "repos/o/r/pulls?state=open&head="):
 					return []any{pull()}, nil
+				case strings.Contains(path, "/check-runs?"):
+					if mode != "direct" || sends != 1 {
+						t.Fatal("CI observed before approval", mode, sends)
+					}
+					return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": 2, "name": "unit", "head_sha": head, "status": "completed", "conclusion": "success"}}}, nil
+				case strings.Contains(path, "/status?"):
+					return value.Map{"total_count": 0, "statuses": []any{}}, nil
 				case strings.Contains(path, "actions/runs?"):
 					listings++
 					if mode == "lost-listing" && sends > 0 {
@@ -138,7 +148,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					}
 				}
 				report := value.Map{"complete": true, "findings": []any{}, "blockers": []any{}}
-				if mode == "findings" {
+				if mode == "findings" || mode == "direct-finding" {
 					report["findings"] = []any{value.Map{"body": "real issue"}}
 				}
 				if mode == "incomplete" {
@@ -182,6 +192,39 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 			}
 			bound := value.Map{"kind": "merge-pr", "analysis_only": false, "pr": r.PR, "head": head, "base": head, "review_options": request.Invocation.Options, "evidence": "not trusted"}
+			if strings.HasPrefix(mode, "direct") {
+				settings := request.Invocation.Options
+				if mode == "direct-denied" {
+					settings["permissions"] = value.Map{"approve_fork_ci": false}
+				}
+				if mode == "direct-no-gate" {
+					settings["finalizers"] = []any{}
+				}
+				path, err := engine.Config.ScopePath("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{incomingOwner: value.Map{"options": settings}}}); err != nil {
+					t.Fatal(err)
+				}
+				direct := Request{ID: request.ID, Invocation: config.Invocation{Skill: publishSkill, Instructions: "Merge reviewed PR"}, Inputs: value.Map{}}
+				approved := value.Map{"head": head, "base": head, "target": head, "method": "squash", "authorize_merge": true}
+				if mode == "direct-invalid" {
+					approved["method"] = "invalid"
+				}
+				err = r.directMergeCI(ctx, direct, approved)
+				if mode == "direct" {
+					if err != nil || sends != 1 || reviewed != 1 {
+						t.Fatal(err, sends, reviewed)
+					}
+					if err = r.directMergeCI(ctx, direct, approved); err != nil || sends != 1 || reviewed != 1 {
+						t.Fatal("replayed approval", err, sends, reviewed)
+					}
+				} else if err == nil || sends != 0 {
+					t.Fatal(mode, err, sends)
+				}
+				return
+			}
 			if mode == "reference" {
 				testForkReference(t, r, bound)
 				if sends != 0 {

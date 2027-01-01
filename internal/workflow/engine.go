@@ -39,6 +39,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	mergeGate                        value.Map
 	compareBeforeFix                 bool
 	prDecisionReview                 bool
 	flakeOptions                     value.Map
