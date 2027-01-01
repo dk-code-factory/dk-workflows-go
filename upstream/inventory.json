@@ -2921,7 +2921,8 @@
         "internal/issues.TestIssueCreateReconciliation",
         "internal/issues.TestIssueUpdateAndVersion",
         "internal/plugin.TestDevelopmentIssueAdmissionUsesExactSourceAndRejectsConflicts",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/issues.TestIssueTemplateAndFieldGuidance"
       ],
       "defaults": "codex/skills/dk-issue/config.json",
       "goImplementation": [
@@ -2930,11 +2931,11 @@
         "internal/workflow/issue.go",
         "internal/plugin/develop.go"
       ],
-      "issue": 265,
-      "scope": "Read-only configured issue drafts from committed templates, scoped metadata, explicitly approved journaled create and update operations, and source-pinned development intake. Ambiguous templates require explicit selection.",
+      "issue": 458,
+      "scope": "Configured read-only issue drafts with pinned field conventions, committed template selection and fallback, scoped metadata checks and explicit overrides, exact reviewed journaled creates and updates, lost-response reconciliation and source-pinned intake. Ambiguous templates require selection.",
       "skill": "dk-workflows:dk-issue",
       "source_sha256": "31a2930d1498f11f7222e5cd901b8f44e9b6f95adc01b2cee589b0ba1fda5436",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -36,6 +37,10 @@ func TestIssueDraftController(t *testing.T) {
 	if source["injected"] != nil || !bound.hasControllerEvidence("issue_draft") || len(value.List(source["fallback_sections"])) != 2 {
 		t.Fatal(source)
 	}
+	guide := value.String(source["field_conventions"])
+	if value.Hash([]byte(guide)) != "d87500f5a8a8fa1eac3e852936475e8d36a87b1417379e640e45f6d1f06e9e5f" || !strings.Contains(bound.Invocation.Instructions, "issue_draft.field_conventions") {
+		t.Fatal("missing pinned field guidance")
+	}
 	report := value.Map{"fields": value.Map{"title": "Lost update", "body": "A stale read hides the update."}}
 	if bound.Validate(report) != nil || bound.Validate(value.Map{"fields": value.Map{"title": "Bad", "body": "<!-- fill -->"}}) == nil {
 		t.Fatal("draft validation")
@@ -46,7 +51,7 @@ func TestIssueDraftController(t *testing.T) {
 	}
 	r.Engine.Repository = r.Repository
 	r.Engine.Worker = workerFunc(func(ctx context.Context, req Request) (Outcome, error) {
-		if !req.hasControllerEvidence("issue_draft") || req.Role != "issue-author" {
+		if value.Obj(req.Inputs["issue_draft"])["field_conventions"] != guide || !req.hasControllerEvidence("issue_draft") || req.Role != "issue-author" {
 			t.Fatal("missing issue assignment", req.Role)
 		}
 		return complete(req, report), nil

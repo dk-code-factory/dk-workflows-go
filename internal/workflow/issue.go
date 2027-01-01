@@ -25,7 +25,7 @@ func (r *Runtime) bindIssue(ctx context.Context, req Request) (Request, error) {
 	req.Inputs = value.Merge(req.Inputs, value.Map{})
 	delete(req.Inputs, "issue_draft")
 	req = req.withControllerEvidence("issue_draft", snapshot)
-	req.Invocation.Instructions += " Draft locally using inputs.issue_draft and the original constraints. Return fields with only title and body. Follow the template or fallback sections and repository conventions. Explain the observed problem and expected behavior. Include only supported triggers, reproduction steps and validation. Preserve unrelated content on edits. Omit placeholders, internal reports, tool attribution and speculative claims. Do not publish."
+	req.Invocation.Instructions += " Draft locally using inputs.issue_draft and the original constraints. Return fields with only title and body. Use the selected repository template and maintainer conventions first. Where they leave a choice, apply issue_draft.field_conventions and the configured fallback_sections. Explain the observed problem and expected behavior. Include only supported triggers, reproduction steps and validation. Preserve unrelated content on edits. Omit placeholders, internal reports, tool attribution and speculative claims. Do not publish."
 	prior := req.Validate
 	req.Validate = func(report value.Map) error {
 		if prior != nil {

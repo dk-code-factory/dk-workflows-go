@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -149,7 +150,11 @@ func (c Controller) Context(ctx context.Context, req, options value.Map) (value.
 		}
 		metadata[key] = selected
 	}
-	result := value.Map{"repository": c.Repository, "upstream": c.Upstream, "current": current, "source": source, "metadata": metadata, "fallback_sections": settings.Options["fallback_sections"], "guidance": guidance.Binding, "behavior": behavior.Fingerprint, "settings": value.MustDigest(settings.Options)}
+	guide, err := workflows.Assets.ReadFile("upstream/runtime/dk-issue/references/field-schema.md")
+	if err != nil {
+		return nil, err
+	}
+	result := value.Map{"field_conventions": string(guide), "repository": c.Repository, "upstream": c.Upstream, "current": current, "source": source, "metadata": metadata, "fallback_sections": settings.Options["fallback_sections"], "guidance": guidance.Binding, "behavior": behavior.Fingerprint, "settings": value.MustDigest(settings.Options)}
 	result["context"] = value.MustDigest(result)
 	return result, nil
 }

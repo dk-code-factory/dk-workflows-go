@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -182,5 +183,38 @@ func TestIssueUpdateAndVersion(t *testing.T) {
 				t.Fatal(err, api.row)
 			}
 		})
+	}
+}
+
+func TestIssueTemplateAndFieldGuidance(t *testing.T) {
+	t.Parallel()
+	c, api := issueFixture(t)
+	ctx := t.Context()
+	template := "ISSUE_TEMPLATE.md"
+	commit := func(body string) {
+		t.Helper()
+		if err := storage.Atomic(filepath.Join(c.Directory, template), []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", template}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "template"}} {
+			if _, err := tasks.Git(ctx, c.Directory, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	commit("## Trigger\n## Impact")
+	options := value.Map{"fallback_sections": []any{"Problem", "Goal"}, "labels": []any{"bug"}, "assignees": []any{"owner"}}
+	selector := value.Map{"labels": []any{}, "assignees": []any{}}
+	draft, err := c.Context(ctx, selector, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(value.String(draft["field_conventions"]), "Expected outcome") || value.Obj(value.Obj(draft["source"])["template"])["body"] != "## Trigger\n## Impact" || !value.Equal(draft["fallback_sections"], options["fallback_sections"]) || !value.Equal(draft["metadata"], selector) {
+		t.Fatal(draft)
+	}
+	path, approval := prepareIssue(t, c, selector, options)
+	commit("## Updated template")
+	if _, err := c.Execute(ctx, path, approval, false); err == nil || api.sends != 0 {
+		t.Fatal("dispatched stale issue", err, api.sends)
 	}
 }
