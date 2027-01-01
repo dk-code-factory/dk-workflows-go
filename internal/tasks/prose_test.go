@@ -36,6 +36,7 @@ func TestProseHandoff(t *testing.T) {
 	d := value.Obj(item["definition"])
 	source := value.Map{"checkout": dir, "base": base, "target": base, "head": head}
 	d["git"] = source
+	d["options"] = value.Map{"execution": value.Map{"source": "ordinary context"}}
 	plan, err := s.ProseHandoff(ctx, item, "", "")
 	if err != nil || plan["mode"] != "full" || !strings.Contains(value.String(plan["patch"]), "+first") {
 		t.Fatal(plan, err)
@@ -43,6 +44,12 @@ func TestProseHandoff(t *testing.T) {
 	request := value.Obj(plan["request"])
 	request["run"] = "prose"
 	request["cycle"] = "one"
+	stale := value.Obj(value.Clone(request))
+	staleDefinition := value.Obj(value.Obj(value.List(stale["tasks"])[0])["definition"])
+	value.Obj(staleDefinition["options"])["prose_contract"] = value.Map{"revision": 0}
+	if _, err := s.PrepareTasks(ctx, stale); err == nil {
+		t.Fatal("accepted outdated prose contract")
+	}
 	batch, err := s.PrepareTasks(ctx, request)
 	if err != nil {
 		t.Fatal(err)
@@ -63,11 +70,15 @@ func TestProseHandoff(t *testing.T) {
 	report["unresolved_ambiguities"] = []any{}
 	report["reference_verification_limits"] = []any{}
 	pins := value.Map{"head": head, "baseline": base, "output": base}
-	report["prose_cleanup"] = pins
+
 	finish := func() error {
 		_, err := s.Finish(ctx, capture, value.String(value.Obj(row["claim"])["id"]), []byte("primary"), report, "complete")
 		return err
 	}
+	if err := finish(); err == nil {
+		t.Fatal("accepted missing output references")
+	}
+	report["prose_cleanup"] = pins
 	if err := finish(); err == nil {
 		t.Fatal("accepted wrong output tree")
 	}
@@ -80,16 +91,44 @@ func TestProseHandoff(t *testing.T) {
 	if err != nil || reuse["action"] != "reuse" || reuse["output"] != head {
 		t.Fatal(reuse, err)
 	}
+	for _, change := range []value.Map{{"checklist": value.Map{"max_checks": 2}}, {"required": false}, {"checklist": value.Map{"items": []any{value.Map{"id": "terms", "text": "Verify terminology."}}}}} {
+		changed := value.Merge(item, value.Map{"definition": change})
+		check, err := s.ProseHandoff(ctx, changed, "", "")
+		if err != nil || check["action"] != "recheck" || check["key"] != key {
+			t.Fatal(check, err)
+		}
+	}
+	uncached, err := s.ProseHandoff(ctx, value.Merge(item, value.Map{"definition": value.Map{"cacheable": false}}), "", "")
+	if err != nil || uncached["mode"] != "full" {
+		t.Fatal(uncached, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "asset.bin"), []byte{0, 1, 2}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "asset.bin")
 	next := commit("second\n")
 	delta, err := s.ProseHandoff(ctx, nil, key, next)
 	if err != nil || delta["mode"] != "delta" || delta["baseline"] != head || !strings.Contains(value.String(delta["patch"]), "-first") {
 		t.Fatal(delta, err)
+	}
+	if patch := value.String(delta["patch"]); !strings.Contains(patch, "Binary files ") || strings.Contains(patch, "GIT binary patch") {
+		t.Fatal(patch)
 	}
 	saved := value.Obj(value.Obj(value.List(value.Obj(delta["request"])["tasks"])[0])["definition"])
 	if value.Obj(saved["git"])["base"] != base || !value.Text(value.Obj(saved["inputs"])["prose_previous"]) {
 		t.Fatal(saved)
 	}
 	source["head"] = next
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("New governing instructions"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := s.ProseHandoff(ctx, item, "", "")
+	if err != nil || changed["mode"] != "full" {
+		t.Fatal(changed, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
 	d["assigned_instructions"] = "Changed guidance"
 	fresh, err := s.ProseHandoff(ctx, item, "", "")
 	if err != nil || fresh["mode"] != "full" || fresh["baseline"] != base {
@@ -133,6 +172,10 @@ func TestProseFinalizerSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			assignment := value.Obj(value.Obj(value.List(prepared["tasks"])[0])["assignment"])
+			contract := value.Obj(proseOptions(assignment)["prose_contract"])
+			if !value.Equal(contract["revision"], 1) || len(value.String(contract["document"])) != 64 {
+				t.Fatal("missing prose contract", contract)
+			}
 			if value.Obj(assignment["skill"])["identity"] != skill || !strings.Contains(value.String(value.Obj(assignment["task"])["instructions"]), "Preserve terminology.") || value.Obj(proseOptions(assignment)["prose_cleanup"])["head"] != head {
 				t.Fatal(assignment)
 			}

@@ -448,3 +448,64 @@ func TestTaskPrepareAndResumeCLI(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestProseCommand(t *testing.T) {
+	t.Parallel()
+	ctx, dir := t.Context(), t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(bytes.TrimSpace(out))
+	}
+	git("init", "-q")
+	git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base")
+	head := git("rev-parse", "HEAD")
+	input := filepath.Join(dir, "input.json")
+	resource := filepath.Join(dir, "resource")
+	if err := storage.Atomic(resource, []byte("Review prose")); err != nil {
+		t.Fatal(err)
+	}
+	d := value.Map{"skill_identity": "example:inspect", "resources": value.Map{"skill": resource}, "assigned_instructions": "Read prose", "responsibility": "prose", "inputs": value.Map{}, "instructions": value.Map{}, "options": value.Map{}, "governing_inputs_complete": true, "git": value.Map{"checkout": dir, "target": head, "base": head, "head": head}}
+	if err := storage.Write(input, value.Map{"definition": d}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(sub string, ok bool, args ...string) value.Map {
+		t.Helper()
+		var out, log bytes.Buffer
+		flags := append([]string{"task", sub, "--pr", "https://github.com/o/r/pull/1", "--repository", "github.com/o/r"}, args...)
+		err := command(ctx, flags, &out, &log, loc)
+		if (err == nil) != ok {
+			t.Fatalf("command %v: %v %s", flags, err, log.String())
+		}
+		if !ok {
+			return nil
+		}
+		got, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	call("prose", false, "--descriptor", input, "--head", head)
+	call("prose", false, "--key", "missing")
+	call("prose", false, "--key", "missing", "--head", head)
+	first := call("prose", true, "--descriptor", input, "--checkout", dir)
+	if first["mode"] != "full" {
+		t.Fatal(first)
+	}
+	if err := storage.Write(input, first["request"]); err != nil {
+		t.Fatal(err)
+	}
+	batch := call("prepare", true, "--input", input, "--directory", dir)
+	row := value.Obj(value.List(batch["tasks"])[0])
+	key := value.String(row["key"])
+	call("prose", false, "--descriptor", input, "--key", key, "--head", head)
+	saved := call("prose", true, "--key", key, "--head", head, "--checkout", dir)
+	if saved["action"] != "recover_required" || saved["key"] != key || !value.Equal(saved["claim"], row["claim"]) {
+		t.Fatal(saved)
+	}
+}

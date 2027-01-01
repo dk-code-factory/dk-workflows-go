@@ -174,7 +174,12 @@ Use `dk-workflows task prose --repository HOST/OWNER/REPO --pr URL --input descr
 with one ordinary managed descriptor or configured finalizer. Pin the
 checkout, target, original base and current head in the definition's Git
 inputs. Use complete commit IDs. To resume, replace the input file argument
-with `--task-key KEY --head SHA`.
+with `--task-key KEY --head SHA`. The aliases `--descriptor`, `--key` and
+`--checkout` correspond to `--input`, `--task-key` and `--directory`.
+Supply either a descriptor with its own head or a saved key and current head.
+The request records the helper revision and the digest of the bundled prose
+contract. Changed rules require fresh candidate selection for all providers.
+Reconcile any outstanding claim first.
 
 The command returns a candidate patch and a request for the standard managed
 task commands. A pending claim requires recovery. A changed checklist can

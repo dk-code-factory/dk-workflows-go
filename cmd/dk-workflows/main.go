@@ -185,6 +185,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	if op == "instructions" || op == "commit" && (sub == "changes" || sub == "series") {
 		flags.StringVar(directory, "checkout", ".", "checkout directory")
 	}
+	if op == "task" && sub == "prose" {
+		flags.StringVar(inputPath, "descriptor", "", "managed prose descriptor")
+		flags.StringVar(taskKey, "key", "", "retained prose task")
+		flags.StringVar(directory, "checkout", ".", "checkout directory")
+	}
 	var policyScope string
 	if op == "pr" && sub == "size" || op == "ci" && sub == "exceptions" {
 		flags.StringVar(&policyScope, "scope", "effective", "policy scope")
@@ -202,6 +207,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if op == "task" && sub == "prose" {
+		if (*inputPath == "") == (*taskKey == "") || (*taskKey == "") != (*taskHead == "") {
+			return errors.New("prose requires either --descriptor or --key with --head")
+		}
 	}
 	loader := config.Loader{Locations: loc}
 	var configInput value.Map
