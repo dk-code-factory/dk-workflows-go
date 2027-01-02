@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "repositories": {
+    "scylladb/alternator-client-golang": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-java": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-javascript": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-python": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-rust": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-cpp": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    },
+    "scylladb/alternator-client-csharp": {
+      "profile": "observe",
+      "intake": {
+        "requested": false,
+        "incoming_prs": false,
+        "owned_prs": false
+      }
+    }
+  }
+}
