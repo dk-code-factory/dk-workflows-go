@@ -161,3 +161,27 @@ dependency cache and additional tools described above.
 docker pull docker.io/library/rust@sha256:cf9dd0ec73e75f827fe59123fff9dc65af1a1c8363c3c31ee8d7f8ad0b6a5fb2
 DK_TEST_RUST=1 go test -count=1 ./internal/workflow -run '^TestDockerRustCargo$'
 ```
+
+### Maven, npm and uv smoke tests
+
+Three [fixture image definitions](../internal/workflow/testdata/containers)
+cover JDK 17 with Maven, Node 24 with npm 11.19.1, and Python 3.11 with
+uv. Build each Dockerfile using only its containing directory as build
+context. Provisioning needs the public base images, npm and Maven Central.
+The Java image seeds Maven plugins using a minimal POM. The other projects
+have no third-party dependencies. Use a private test registry to assign
+digests and preload the resulting images on the Docker host. Supply the
+full registry and image name with each digest. Tags alone are rejected.
+
+```sh
+DK_TEST_JAVA_IMAGE="$java_digest" \
+DK_TEST_NODE_IMAGE="$node_digest" \
+DK_TEST_PYTHON_IMAGE="$python_digest" \
+go test -count=1 -v ./internal/workflow -run '^TestDocker(JavaCompile|NodeBuild|PythonCompile)$'
+```
+
+Check for three passes. An unset variable skips that fixture. The isolated
+containers compile Java production and test sources, build and load a Node
+module, and check Python bytecode compilation with both valid and broken
+source. These fixture images are unsuitable for client jobs that need the
+full toolchain matrix, native extensions and locked dependency caches.
