@@ -31,7 +31,7 @@ type audit struct {
 	Inventory string           `json:"inventory"`
 	Start     time.Time        `json:"start"`
 	End       time.Time        `json:"end"`
-	Counts    map[string]int   `json:"incidents"`
+	Counts    map[string]*int  `json:"incidents"`
 	Evidence  string           `json:"evidence"`
 	Clients   map[string]trial `json:"clients"`
 }
@@ -114,7 +114,7 @@ func evaluate(now time.Time, inv value.Map, a audit, verify check) value.Map {
 		block("incident audit incomplete")
 	}
 	for _, key := range incidents {
-		if n, ok := a.Counts[key]; !ok || n != 0 {
+		if n, ok := a.Counts[key]; !ok || n == nil || *n != 0 {
 			block("missing or nonzero " + key)
 		}
 	}

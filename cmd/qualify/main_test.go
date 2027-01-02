@@ -14,6 +14,11 @@ import (
 
 func synthetic(t *testing.T) (value.Map, audit) {
 	t.Helper()
+	return syntheticWithProofs(t, "")
+}
+
+func syntheticWithProofs(t *testing.T, dir string) (value.Map, audit) {
+	t.Helper()
 	inv, err := inventory()
 	if err != nil {
 		t.Fatal(err)
@@ -29,10 +34,20 @@ func synthetic(t *testing.T) (value.Map, audit) {
 	end := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
 	start := end.Add(-14 * 24 * time.Hour)
 	seq := 0
-	proof := func() string { seq++; return value.Hash([]byte(fmt.Sprint(seq))) }
-	a := audit{Start: start, End: end, Inventory: value.MustDigest(inv), Evidence: proof(), Clients: map[string]trial{}, Counts: map[string]int{}}
+	proof := func() string {
+		seq++
+		data := []byte(fmt.Sprint(seq))
+		id := value.Hash(data)
+		if dir != "" {
+			if err := os.WriteFile(dir+"/evidence/"+id, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	a := audit{Start: start, End: end, Inventory: value.MustDigest(inv), Evidence: proof(), Clients: map[string]trial{}, Counts: map[string]*int{}}
 	for _, k := range incidents {
-		a.Counts[k] = 0
+		a.Counts[k] = new(int)
 	}
 	for _, c := range clients.Catalog() {
 		tr := trial{}
@@ -79,7 +94,7 @@ func TestQualificationGaps(t *testing.T) {
 		case "task":
 			tr.Tasks[2].ID = tr.Tasks[1].ID
 		case "incident":
-			a.Counts["lost_work"] = 1
+			*a.Counts["lost_work"] = 1
 		case "gap":
 			tr.Uptime[0].From = a.Start.Add(time.Second)
 		case "receipt":
@@ -133,5 +148,43 @@ func TestDuplicateAuditFields(t *testing.T) {
 	t.Parallel()
 	if uniqueFields([]byte(`{"clients":[{"incidents":{"lost_work":1,"Lost_Work":0}}]}`)) == nil {
 		t.Fatal("duplicate incident accepted")
+	}
+}
+
+func TestCompleteAuditDocument(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/evidence", 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, a := syntheticWithProofs(t, dir)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(input string) bool {
+		t.Helper()
+		if err := os.WriteFile(dir+"/audit", []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		report, err := inspect(dir + "/audit")
+		return err == nil && report["thresholds_met"] == true
+	}
+	valid := string(raw)
+	if !run(valid + "\n") {
+		t.Fatal("complete audit rejected")
+	}
+	for _, key := range incidents {
+		if run(strings.Replace(valid, `"`+key+`":0`, `"`+key+`":null`, 1)) {
+			t.Errorf("accepted null %s", key)
+		}
+	}
+	for _, extra := range []string{"{}", "null", "!"} {
+		if run(valid + extra) {
+			t.Errorf("accepted trailing %q", extra)
+		}
+	}
+	if run(strings.Replace(valid, `"start":`, `"ſtart":"2026-05-19T00:00:00Z","start":`, 1)) {
+		t.Error("accepted equivalent start keys")
 	}
 }
