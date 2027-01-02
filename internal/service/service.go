@@ -283,8 +283,24 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 		}
 		return value.Map{"repository": repo, "policy": gate.Digest(), "registered": true}, nil
 	case "queue":
+		if args["all"] == true {
+			if len(args) != 1 {
+				return nil, errors.New("complete queue export cannot use a cursor")
+			}
+			jobs, err := s.Queue.Snapshot(ctx)
+			if err != nil {
+				return nil, err
+			}
+			result := value.Map{"jobs": jobs, "digest": value.MustDigest(jobs)}
+			data, err := json.Marshal(value.Map{"result": result})
+			if err != nil || len(data)+1 >= maxFrame {
+				return nil, errors.New("complete queue export exceeds service frame limit")
+			}
+			return result, nil
+		}
 		var page struct {
 			After int64 `json:"after"`
+			All   bool  `json:"all"`
 		}
 		if err := decode(args, &page); err != nil {
 			return nil, err

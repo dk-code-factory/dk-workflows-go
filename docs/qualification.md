@@ -95,3 +95,33 @@ scoped test leaves the entry partial until the rest is reviewed. Regenerate
 the inventory and run the entire CI matrix after changing an annotation.
 All five incident counts must be explicitly zero. Keep production disabled
 while any blocker remains.
+
+## Compare a service trial with its queue
+
+When a trial uses one dedicated service queue and one job per task,
+export the original queue after the trial and retain the file privately.
+The command reads a single SQLite snapshot. It omits workflow requests
+and includes job identifiers, repositories, timestamps, state, priority
+and workflow IDs. The equivalent MCP call is `service_queue` with
+`{"all":true}`. A snapshot over 10,000 jobs or the service response limit
+fails instead of returning a prefix.
+
+```sh
+umask 077
+dk-workflows service queue --all > /srv/private/trial/queue.json &&
+  /tmp/dk-qualify --audit /srv/private/trial/audit.json --queue /srv/private/trial/queue.json
+```
+
+Use each scheduler job ID as the task ID. Set its admission time to the
+RFC 3339 equivalent of `created_ms`, including milliseconds. Include all
+seven clients' jobs admitted from the start inclusive to the end exclusive.
+Record canceled jobs as failed and interrupted jobs as blocked. Document
+any exclusion as ineligible with a reason. Active jobs, missing records,
+changed dispositions and successes recorded after the trial block the
+comparison. The private report includes `queue_checked` and any mismatches.
+
+The digest checks the exported job list for changes. It cannot authenticate
+the operator or detect a deliberately incomplete service history. Review
+eligibility, exclusions, categories, approvals, intervention and independent
+uptime evidence separately. Audits without a queue export retain the
+original operator-attested checks and report `queue_checked: false`.

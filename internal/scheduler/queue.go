@@ -263,6 +263,21 @@ func (s *Store) List(ctx context.Context, after int64, limit int) ([]Job, error)
 	if after < 0 || limit < 1 || limit > 200 {
 		return nil, errors.New("invalid queue page")
 	}
+	return s.readJobs(ctx, after, limit)
+}
+
+// Snapshot returns only public queue fields from a single SQLite read.
+// Never return a truncated prefix as a complete trial.
+func (s *Store) Snapshot(ctx context.Context) ([]Job, error) {
+	const limit = 10000
+	jobs, err := s.readJobs(ctx, 0, limit+1)
+	if len(jobs) > limit {
+		return nil, errors.New("queue exceeds 10000 jobs for a single export")
+	}
+	return jobs, err
+}
+
+func (s *Store) readJobs(ctx context.Context, after int64, limit int) ([]Job, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+columns+" FROM jobs WHERE seq>? ORDER BY seq LIMIT ?", after, limit)
 	if err != nil {
 		return nil, err
