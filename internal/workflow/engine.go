@@ -42,6 +42,7 @@ type Request struct {
 	prosePatch                       *string // Transient native input. The managed assignment retains only pins and digest.
 	mergeGate                        value.Map
 	compareBeforeFix                 bool
+	combinedMerge                    bool
 	prDecisionReview                 bool
 	flakeOptions                     value.Map
 	incomingResults                  []Outcome
@@ -175,6 +176,7 @@ type invocationAncestorsKey struct{}
 
 type Engine struct {
 	fixDecisions     func(context.Context, Request, *Outcome) (Outcome, error)
+	mergeAfter       func(context.Context, Request) (Outcome, error)
 	serviceDelivery  func(context.Context, Request, Outcome) (Outcome, error)
 	Finalize         Handler
 	FixPlan          func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
@@ -242,6 +244,10 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	if err := e.Preflight(request); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	_, mergeAfter := request.Inputs["merge_after"]
+	if mergeAfter && (e.Lifecycle == nil || e.mergeAfter == nil || len(ancestors) > 0 || request.ID != request.policyRoot) {
+		return Outcome{ID: request.ID}, errors.New("merge_after requires the original managed PR workflow")
+	}
 	if e.Lifecycle == nil || len(ancestors) > 0 {
 		return e.execute(ctx, request, ancestors)
 	}
@@ -270,7 +276,11 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	out := Outcome{ID: request.ID}
 	ctx, err = e.integrationRun(ctx)
 	if err == nil {
-		out, err = e.execute(ctx, request, ancestors)
+		if mergeAfter {
+			out, err = e.mergeAfter(ctx, request)
+		} else {
+			out, err = e.execute(ctx, request, ancestors)
+		}
 	}
 	state := "succeeded"
 	if err != nil || !outcomeSatisfied(out) {

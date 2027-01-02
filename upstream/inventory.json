@@ -3681,18 +3681,27 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIterationMergeRoutes",
+        "internal/workflow.TestIterationMergeAdmission",
+        "internal/workflow.TestIterationMergeRecoveryIdentity",
+        "internal/workflow.TestInspectOwnershipRoute",
+        "internal/workflow.TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK",
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
       ],
       "defaults": "codex/skills/dk-pr-iter/config.json",
       "goImplementation": [
         "internal/workflow/development_iteration.go",
-        "internal/workflow/development_readiness.go"
+        "internal/workflow/development_readiness.go",
+        "internal/workflow/iteration_merge.go",
+        "internal/plugin/publication.go",
+        "internal/workflow/route.go"
       ],
-      "issue": 267,
-      "scope": "Ownership and configured fix/review routing. Managed development associates the first-code draft with the original request, runs the complete selected iteration, and can verify exact-head readiness. Both default routes have offline compatibility checks.",
+      "issue": 672,
+      "scope": "Canonical numeric identity and personal-account routing, retained assignment plus route guidance, original development and managed resume. Separate explicit combined merge admissions use final revision publication checks and journal recovery.",
       "skill": "dk-workflows:dk-pr-iter",
       "source_sha256": "1dab4ee85b77969c519bad4eaa4d948e8ecb71ed496a4d683fce9d8ece194530",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
@@ -3743,7 +3752,13 @@
         "internal/workflow.TestIncomingExternalConflict",
         "internal/workflow.TestIncomingHandoff",
         "internal/workflow.TestIncomingDefaultPlan",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIterationMergeAdmission",
+        "internal/workflow.TestIterationMergeRoutes",
+        "internal/workflow.TestIncomingFollowupEvidence",
+        "internal/workflow.TestIncomingReviewLostResponse",
+        "internal/workflow.TestPRFlakes",
+        "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification"
       ],
       "defaults": "codex/skills/dk-pr-review/config.json",
       "goImplementation": [
@@ -3751,13 +3766,15 @@
         "internal/workflow/incoming_verification.go",
         "internal/workflow/incoming_alternatives.go",
         "internal/tasks/assessed_sdk.go",
-        "internal/workflow/incoming_handoff.go"
+        "internal/workflow/incoming_handoff.go",
+        "internal/workflow/iteration_merge.go",
+        "internal/workflow/incoming_publication.go"
       ],
-      "issue": 258,
-      "scope": "Configured review stages and read-only independent verification of current candidates. Managed SDK alternatives share initial PR history. Private disposition handoff and analysis-only review. Current discussion anchors and public dispatch remain separate.",
+      "issue": 672,
+      "scope": "Managed incoming review, private alternatives, ordinary and simplification coverage, independent verification, optional omissions and evidence-bound historical follow-ups. Separate publication, fork CI and explicit merge gates.",
       "skill": "dk-workflows:dk-pr-review",
       "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

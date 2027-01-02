@@ -42,6 +42,7 @@ func (r *Runtime) Bind() {
 	r.Engine.FixPlan = r.fixPlan
 	r.Engine.fixDecisions = r.coordinateDecisions
 	r.Engine.serviceDelivery = r.serviceDelivery
+	r.Engine.mergeAfter = r.mergeAfter
 	r.Engine.Finalize = r.selectedFinalizer
 
 	r.Engine.Workspace = r.Workspace
@@ -674,6 +675,16 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 	selected, _, invocation, e := r.ownershipInvocation(p.AuthorID, p.Host, account, request.Invocation.Options)
 	if e != nil {
 		return Outcome{}, e
+	}
+	if request.combinedMerge && invocation.Skill != incomingOwner && invocation.Skill != fixOwner {
+		return Outcome{}, errors.New("combined merge requires a fix or incoming review route")
+	}
+	if request.Invocation.Instructions != "" && invocation.Instructions != request.Invocation.Instructions {
+		if invocation.Instructions == "" {
+			invocation.Instructions = request.Invocation.Instructions
+		} else {
+			invocation.Instructions = request.Invocation.Instructions + "\n\nAdditional route instructions\n" + invocation.Instructions
+		}
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
 	child := Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Binding: request.Binding, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)}

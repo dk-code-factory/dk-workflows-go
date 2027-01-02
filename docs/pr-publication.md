@@ -59,6 +59,42 @@ attempt and required checks. An optional skipped check can coexist with
 successful current checks. Each required check needs a passing observation
 from the correct app. A missing or unavailable required check blocks merge.
 
+## Merge after iteration
+
+For an explicit combined instruction, start a managed `dk-pr-iter`,
+`dk-pr-fix` or `dk-pr-review` workflow. Use the exact original request
+and canonical PR in the separate grant. For example,
+
+```json
+{
+  "skill": "dk-workflows:dk-pr-iter",
+  "request": "Iterate on PR 7 and merge it when ready.",
+  "directory": "/work/example",
+  "pr": "https://github.com/owner/example/pull/7",
+  "inputs": {
+    "merge_after": {
+      "pr": "https://github.com/owner/example/pull/7",
+      "instruction": "Iterate on PR 7 and merge it when ready.",
+      "authorize_merge": true,
+      "method": "squash"
+    }
+  }
+}
+```
+
+Omit `method` for the publisher default. The original managed run owns
+the grant. Routing preserves the instruction alongside configured guidance.
+The selected fix or review must complete with no outstanding findings or
+missing coverage. The publisher then checks the resulting PR revision using
+the standalone review, verification, CI and repository gates above.
+The grant cannot authorize an approval. Analysis-only and service jobs
+cannot use it. An existing workflow without this admission cannot acquire it
+on resume. Cancel the run if the instruction is withdrawn.
+
+Resume the same ID after interruption. A prepared merge must still match
+the resulting revision. After dispatch the controller reconciles the
+journaled operation directly, even if the PR has closed.
+
 ## Reconcile a publication
 
 Save the returned workflow ID and operation path. Inspect the retained run

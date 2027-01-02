@@ -59,6 +59,7 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
+	MergeAfterDigest      string                    `json:"merge_after_digest,omitempty"`
 	ServicePolicy         string                    `json:"service_policy,omitempty"`
 	Development           *DevelopmentAdmission     `json:"development,omitempty"`
 	DevelopmentPR         *DevelopmentPR            `json:"development_pr,omitempty"`
@@ -190,6 +191,9 @@ func normalize(in Input) (Input, error) {
 			return in, errors.New("canonical PR URL required")
 		}
 	}
+	if err := validateMergeAfter(in); err != nil {
+		return in, err
+	}
 	if err := config.ValidateOptions(in.Skill, in.Options); err != nil {
 		return in, errors.New("invalid invocation options for selected skill")
 	}
@@ -286,6 +290,9 @@ func (m *Manager) start(ctx context.Context, in Input, reserved string, admit fu
 	in, err = normalize(in)
 	if err != nil {
 		return nil, err
+	}
+	if in.Inputs["merge_after"] != nil && serviceID != "" {
+		return nil, errors.New("service jobs cannot accept merge_after")
 	}
 	if flag, ok := in.Inputs["apply_settled"]; ok && (flag != true || serviceID != "" || in.ManagedWorkspace || in.Skill != "dk-workflows:dk-config" || in.Inputs["action"] != "request" || !value.Text(in.Request)) {
 		return nil, errors.New("apply_settled requires an interactive configuration request")
@@ -387,6 +394,9 @@ func (m *Manager) start(ctx context.Context, in Input, reserved string, admit fu
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
 	j := &job{r: record{ServicePolicy: serviceID, Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	if in.Inputs["merge_after"] != nil {
+		j.r.MergeAfterDigest = value.MustDigest(in)
+	}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
 		j.r.PolicyDecisionVersion = 1
