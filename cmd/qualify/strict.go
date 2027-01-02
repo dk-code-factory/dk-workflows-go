@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode"
 )
 
 // Decoder.DisallowUnknownFields alone accepts repeated keys and mixed-case
@@ -30,7 +31,17 @@ func uniqueFields(data []byte) error {
 					return err
 				}
 				key, ok := name.(string)
-				key = strings.ToLower(key)
+				// Match encoding/json's case-insensitive struct field lookup,
+				// including Unicode aliases such as the long s.
+				key = strings.Map(func(r rune) rune {
+					for {
+						next := unicode.SimpleFold(r)
+						if next <= r {
+							return next
+						}
+						r = next
+					}
+				}, key)
 				if !ok || seen[key] {
 					return errors.New("ambiguous audit key")
 				}
