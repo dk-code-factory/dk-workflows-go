@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -134,5 +135,29 @@ func TestCandidateDropsReclassifiedCoverage(t *testing.T) {
 	row := value.Map{"source_sha256": "same", "kind": "runtime", "status": "pending"}
 	if got := annotate("runtime/shared/test_evidence.py", row, old, nil, true); got["status"] != "pending" {
 		t.Fatal(got)
+	}
+}
+
+func TestDocumentedInventoryCounts(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..")
+	report, err := storage.Read(filepath.Join(root, "upstream", "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	features, err := os.ReadFile(filepath.Join(root, "FEATURES.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := "\n" + string(features) + "\n"
+	for group, label := range map[string]string{"runtimeModules": "Runtime and upstream tests", "scriptModules": "Script entry points", "skills": "Skill configurations"} {
+		counts := map[string]int{}
+		for _, raw := range value.List(report[group]) {
+			counts[value.String(value.Obj(raw)["status"])]++
+		}
+		row := fmt.Sprintf("| %s | %d | %d | %d | %d |", label, counts["verified"], counts["partial"], counts["pending"], counts["reference"])
+		if strings.Count(lines, "\n| "+label+" |") != 1 || !strings.Contains(lines, "\n"+row+"\n") {
+			t.Errorf("FEATURES.md must contain %q", row)
+		}
 	}
 }
