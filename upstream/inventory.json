@@ -3664,19 +3664,29 @@
       "acceptanceTests": [
         "internal/workflow.TestFixCyclesHistoricalFindingsRepairAndResume",
         "internal/workflow.TestBundledCompatibility",
-        "internal/workflow.TestDefaultFixPlan"
+        "internal/workflow.TestDefaultFixPlan",
+        "internal/workflow.TestConfiguredFixCompletion",
+        "internal/workflow.TestCoordinatorDecisionOrder",
+        "internal/workflow.TestIterationMergeAdmission",
+        "internal/workflow.TestFixCyclesResumeFailedLocalCandidateBeforePush",
+        "internal/workflow.TestFeedbackFinalizersRepairAllLocationsAndPublish",
+        "internal/workflow.TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
+        "internal/workflow.TestDevelopmentAcceptanceSmallBugLocalAndCI"
       ],
       "defaults": "codex/skills/dk-pr-fix/config.json",
       "goImplementation": [
         "internal/workflow/fix_cycles.go",
         "internal/workflow/feedback_finalizers.go",
-        "internal/workflow/ci_repair.go"
+        "internal/workflow/ci_repair.go",
+        "internal/workflow/fix_completion.go",
+        "internal/workflow/iteration_merge.go",
+        "internal/workflow/development_readiness.go"
       ],
-      "issue": 267,
-      "scope": "Configured managed fix cycles, scoped feedback, selected finalizers, local validation before repair publication and exact-head CI push–wait–repair. Complete selected iterations require current review and validation. Default fix ordering includes the managed alternatives prefix and simplification.",
+      "issue": 674,
+      "scope": "Configured fix cycles, alternatives, sourced decisions, scoped feedback and authorized repairs. Current validation and review, selected or empty finalizers, evidence-bound custom completion guidance, explicit merge handoff and separate PR readiness.",
       "skill": "dk-workflows:dk-pr-fix",
       "source_sha256": "15104046c0261479fdb3f967d77b88c800081a8fec87d81306736625c95fb15d",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

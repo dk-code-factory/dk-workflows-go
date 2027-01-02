@@ -177,6 +177,7 @@ type invocationAncestorsKey struct{}
 type Engine struct {
 	fixDecisions     func(context.Context, Request, *Outcome) (Outcome, error)
 	mergeAfter       func(context.Context, Request) (Outcome, error)
+	finishFix        func(context.Context, Request, Outcome) (Outcome, error)
 	serviceDelivery  func(context.Context, Request, Outcome) (Outcome, error)
 	Finalize         Handler
 	FixPlan          func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
@@ -1082,6 +1083,14 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	out, err := e.runPlan(ctx, request, ancestors)
+	if err == nil && request.Invocation.Skill == fixOwner && outcomeSatisfied(out) && e.finishFix != nil {
+		out, err = e.finishFix(ctx, request, out)
+		if err != nil {
+			out.Complete = false
+			out.State = "blocked"
+			out.Report = value.Merge(out.Report, value.Map{"complete": false})
+		}
+	}
 	if err == nil && e.serviceDelivery != nil {
 		out, err = e.serviceDelivery(ctx, request, out)
 		if err != nil {
