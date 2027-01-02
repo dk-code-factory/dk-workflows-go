@@ -67,6 +67,25 @@ Verify branch rules, target-specific permissions and provider budgets during
 live onboarding. A successful local health check does not establish them.
 On a rejected mutation, inspect the original journal before any retry.
 
+## Seven-client observation trial
+
+The [observation example](../examples/alternator-observe.json) names only
+the seven catalog repositories. It disables requested jobs and both PR
+intake routes on top of the observe preset. Issue implementation, proactive
+work, validation, publication, merges and releases are disabled. Installation
+tokens request read access only. The service can still record issue and PR
+changes without scheduling workflows or spending model budgets.
+
+For a new trial, review the example and provision a private copy outside
+all checkouts. Use a fresh service state directory and an empty queue.
+Configure the App and run discovery before onboarding each matching checkout.
+Verify that all seven are present and no other repositories are enrolled.
+Run `dk-workflows service status` to inspect each full-scan timestamp and
+cursor. Check `dk-workflows service queue` for unexpected jobs. Keep the
+original observations and independent evidence of zero writes for the
+[qualification audit](qualification.md). Stop if records are missing or
+any job appears. Moving to active work requires a separate operator policy.
+
 ## Change polling
 
 With an App configured, the active daemon polls each pinned checkout on

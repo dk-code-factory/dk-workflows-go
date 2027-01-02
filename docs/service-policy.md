@@ -37,6 +37,10 @@ entry wins, followed by the longest matching repository prefix with a
 trailing star. Each entry starts with its own preset. No match denies work.
 An invalid entry anywhere invalidates the file.
 
+For [observation without scheduling jobs](github-app.md#seven-client-observation-trial),
+use the exact [seven-client example](../examples/alternator-observe.json).
+The wildcard example above grants extra permissions to one client.
+
 | Profile | Initial scope |
 | --- | --- |
 | observe | Explicit requests and observation of incoming and owned PRs. No mutations. |
