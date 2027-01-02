@@ -209,40 +209,67 @@ func evaluate(now time.Time, inv value.Map, a audit, verify check) value.Map {
 	return value.Map{"thresholds_met": len(blockers) == 0, "blockers": blockers, "inventory": inventoryID, "upstream": inv["commit"], "coverage": statuses, "unresolved": unresolved, "repositories": repos, "tasks": total, "eligible": eligible, "unassisted_success": completed, "policy_approvals": approvals, "interventions": interventions}
 }
 
-func inspect(path string) (value.Map, error) {
+func readDocument(path string, dst any) error {
+	data, _, err := storage.ReadRegular(path, 16<<20)
+	if err != nil {
+		return err
+	}
+	if err = jsonunicode.Validate(data); err != nil {
+		return err
+	}
+	if err = uniqueFields(data); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+func inspect(path string) (value.Map, error) { return inspectTrial(path, "") }
+
+func inspectTrial(path, queue string) (value.Map, error) {
 	inv, err := inventory()
 	if err != nil {
 		return nil, err
 	}
 	var a audit
 	if path != "" {
-		data, _, e := storage.ReadRegular(path, 16<<20)
-		if e != nil {
-			return nil, e
-		}
-		if e = jsonunicode.Validate(data); e != nil {
-			return nil, e
-		}
-		if err := uniqueFields(data); err != nil {
+		if err = readDocument(path, &a); err != nil {
 			return nil, err
 		}
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if e = dec.Decode(&a); e != nil {
-			return nil, e
-		}
+	} else if queue != "" {
+		return nil, errors.New("--queue requires --audit")
 	}
-	return evaluate(time.Now().UTC(), inv, a, func(id string) bool {
+	report := evaluate(time.Now().UTC(), inv, a, func(id string) bool {
 		hash, size, e := storage.HashRegular(context.Background(), filepath.Join(filepath.Dir(path), "evidence", id), 64<<20, nil)
 		return e == nil && size > 0 && hash == id
-	}), nil
+	})
+	report["queue_checked"] = false
+	if queue != "" {
+		var snapshot queueExport
+		if err = readDocument(queue, &snapshot); err != nil {
+			return nil, err
+		}
+		gaps, err := compareQueue(a, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		report["queue_checked"] = true
+		if len(gaps) > 0 {
+			report["blockers"] = append(report["blockers"].([]string), gaps...)
+			report["thresholds_met"] = false
+		}
+	}
+	return report, nil
 }
+
 func main() {
 	path := flag.String("audit", "", "private audit JSON with adjacent evidence directory")
+	queue := flag.String("queue", "", "private service queue --all export")
 	flag.Parse()
-	report, err := inspect(*path)
+	report, err := inspectTrial(*path, *queue)
 	if flag.NArg() != 0 {
-		err = errors.New("expected only --audit PATH")
+		err = errors.New("expected --audit PATH and optional --queue PATH")
 	}
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(report)

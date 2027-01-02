@@ -162,6 +162,9 @@ func TestServiceClients(t *testing.T) {
 	if got := tool(3, "queue", value.Map{}); !value.Equal(got, cli("queue")) {
 		t.Fatal("queue", got)
 	}
+	if got := tool(4, "queue", value.Map{"all": true}); !value.Equal(got, cli("queue", "--all")) || !value.Text(got["digest"]) || len(value.List(got["jobs"])) != 1 {
+		t.Fatal("queue snapshot", got)
+	}
 	if got := tool(5, "report", value.Map{}); !value.Equal(got, cli("report")) || value.Int(value.Obj(value.Obj(got["report"])["total"])["jobs_queued"]) != 1 {
 		t.Fatal("report", got)
 	}

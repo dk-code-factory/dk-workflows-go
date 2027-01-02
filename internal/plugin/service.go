@@ -21,6 +21,7 @@ func ServeService(ctx context.Context, input io.Reader, out io.Writer, invoke fu
 		case "status":
 			fields["id"] = value.Map{"type": "string"}
 		case "queue":
+			fields["all"] = value.Map{"type": "boolean"}
 			fields["after"] = value.Map{"type": "integer", "minimum": 0}
 		case "release":
 			fields["pull"] = value.Map{"type": "integer", "minimum": 1}

@@ -111,6 +111,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	}
 	var id, repo, dir, file string
 	var after int64
+	var all bool
 	var wait time.Duration
 	switch action {
 	case "improvements":
@@ -121,6 +122,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	case "submit", "coordinate", "release":
 		flags.StringVar(&file, "input", "", "JSON service submission")
 	case "queue":
+		flags.BoolVar(&all, "all", false, "export a complete queue snapshot with digest")
 		flags.Int64Var(&after, "after", 0, "last sequence returned")
 	case "status":
 		flags.StringVar(&id, "id", "", "queue job ID")
@@ -160,7 +162,14 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 			arguments["id"] = id
 		}
 	case "queue":
-		arguments["after"] = after
+		if all {
+			if after != 0 {
+				return errors.New("--all cannot use a queue cursor")
+			}
+			arguments["all"] = true
+		} else {
+			arguments["after"] = after
+		}
 	}
 	if wait < 0 || wait > time.Minute {
 		return errors.New("health wait must be within one minute")
