@@ -151,3 +151,13 @@ docker pull scylladb/scylla-toolchain@sha256:14a537cf3815cfa5147ee780356d31b2dc0
 docker pull mcr.microsoft.com/dotnet/sdk@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
 DK_TEST_CPP=1 DK_TEST_DOTNET=1 go test -count=1 ./internal/workflow -run '^TestDocker(CMakeAlternator|DotnetPack)$'
 ```
+
+The Rust smoke fixture compiles a dependency-free library and runs its unit
+test and selected discovery shutdown test in separate offline containers.
+It needs no registry cache. The client itself still needs the pinned
+dependency cache and additional tools described above.
+
+```sh
+docker pull docker.io/library/rust@sha256:cf9dd0ec73e75f827fe59123fff9dc65af1a1c8363c3c31ee8d7f8ad0b6a5fb2
+DK_TEST_RUST=1 go test -count=1 ./internal/workflow -run '^TestDockerRustCargo$'
+```
